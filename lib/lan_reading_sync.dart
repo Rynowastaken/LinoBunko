@@ -647,9 +647,9 @@ class LanReadingSync extends ChangeNotifier with WidgetsBindingObserver {
   }
 
   static String? _validHttpCoverUrl(Object? raw) {
-    if (raw is! String) return null;
+    if (raw is! String || raw.length > _maxCoverUrlLength) return null;
     final trimmed = raw.trim();
-    if (trimmed.isEmpty || trimmed.length > _maxCoverUrlLength) return null;
+    if (trimmed.isEmpty) return null;
     final uri = Uri.tryParse(trimmed);
     if (uri == null ||
         (uri.scheme != 'http' && uri.scheme != 'https') ||
@@ -662,12 +662,17 @@ class LanReadingSync extends ChangeNotifier with WidgetsBindingObserver {
   static String _resolvePeerName(Object? incomingName, {String? fallback}) {
     if (incomingName is String) {
       final trimmed = incomingName.trim();
-      if (trimmed.isNotEmpty && trimmed.length <= 64) return trimmed;
+      if (trimmed.isNotEmpty &&
+          trimmed.length <= 64 &&
+          trimmed != '我的设备') {
+        return trimmed;
+      }
     }
     final fallbackTrimmed = fallback?.trim();
     if (fallbackTrimmed != null &&
         fallbackTrimmed.isNotEmpty &&
-        fallbackTrimmed.length <= 64) {
+        fallbackTrimmed.length <= 64 &&
+        fallbackTrimmed != '我的设备') {
       return fallbackTrimmed;
     }
     return '另一台设备';
@@ -883,6 +888,7 @@ class LanReadingSync extends ChangeNotifier with WidgetsBindingObserver {
       }
     } finally {
       _mergingHistory = false;
+      if (!_closed) _historyChanged();
     }
     if (_closed || (epoch != null && epoch != _epoch)) {
       return report.merged.length;

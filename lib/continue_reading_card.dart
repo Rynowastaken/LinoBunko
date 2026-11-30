@@ -82,10 +82,6 @@ class _ContinueReadingCardState extends State<ContinueReadingCard> {
   @override
   void didUpdateWidget(ContinueReadingCard oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.state != widget.state ||
-        oldWidget.repository != widget.repository) {
-      _releaseFallback();
-    }
     _resolveContinueState();
   }
 
@@ -166,6 +162,13 @@ class _ContinueReadingCardState extends State<ContinueReadingCard> {
   }
 
   void _open(ContinueReadingTarget target) {
+    final active = _activeState;
+    final liveNotice = active?.liveNotice;
+    if (liveNotice != null &&
+        liveNotice.book.id == target.book.id &&
+        target.updatedAt >= liveNotice.position.updatedAt) {
+      active!.dismissLiveNotice();
+    }
     if (widget.onOpen case final onOpen?) {
       onOpen(target);
       return;

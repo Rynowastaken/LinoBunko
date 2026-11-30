@@ -1663,11 +1663,13 @@ class ReaderLoaderPage extends StatefulWidget {
     required this.state,
     required this.repository,
     this.fromCache = false,
+    this.initialPosition,
   });
   final Novel novel;
   final LibraryState state;
   final NovelRepository repository;
   final bool fromCache;
+  final ReadingPosition? initialPosition;
   @override
   State<ReaderLoaderPage> createState() => _ReaderLoaderPageState();
 }
@@ -1701,6 +1703,23 @@ class _ReaderLoaderPageState extends State<ReaderLoaderPage> {
     builder: (context, snapshot) {
       if (snapshot.data case final book?) {
         var chapter = widget.state.chapterForNovel(book);
+        final initialPosition = widget.initialPosition;
+        var resolvedPosition = initialPosition;
+        if (initialPosition != null) {
+          final target = widget.state.chapterForPosition(
+            book,
+            initialPosition,
+          );
+          if (target != null) {
+            chapter = target;
+          } else if (initialPosition.chapter >= 0 && book.chapters.isNotEmpty) {
+            chapter = initialPosition.chapter.clamp(
+              0,
+              book.chapters.length - 1,
+            );
+          }
+        }
+        final resolvedChapter = chapter;
         if (widget.repository case final OfflineNovelRepository offline) {
           if (offline.offline &&
               !isLocalBook(book.id) &&
@@ -1714,7 +1733,12 @@ class _ReaderLoaderPageState extends State<ReaderLoaderPage> {
                   offline.cache.book(book.id)?.chapterBytes.containsKey(c.id) ==
                   true,
             );
-            if (cached >= 0) chapter = cached;
+            if (cached >= 0) {
+              chapter = cached;
+              if (chapter != resolvedChapter) {
+                resolvedPosition = null;
+              }
+            }
           }
         }
         return ReaderPage(
@@ -1722,6 +1746,7 @@ class _ReaderLoaderPageState extends State<ReaderLoaderPage> {
           state: widget.state,
           repository: widget.repository,
           initialChapter: chapter,
+          initialPosition: resolvedPosition,
           directEntry: true,
         );
       }

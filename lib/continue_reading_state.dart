@@ -103,6 +103,7 @@ class ContinueReadingState extends ChangeNotifier {
   ({int bookId, int updatedAt})? _dismissed;
   LanSyncNotice? _liveNotice;
   bool _disposed = false;
+  Future<void> _writes = Future<void>.value();
 
   LanSyncNotice? get liveNotice => _liveNotice;
 
@@ -224,7 +225,7 @@ class ContinueReadingState extends ChangeNotifier {
     if (remote != null && remote.chapterTitle.isNotEmpty) {
       return remote.chapterTitle;
     }
-    if (position != null) {
+    if (position != null && position.chapter >= 0) {
       return '第 ${position.chapter + 1} 章';
     }
     return '';
@@ -382,16 +383,26 @@ class ContinueReadingState extends ChangeNotifier {
     );
   }
 
+  Future<void> _enqueueWrite(Future<void> Function() write) {
+    final next = _writes.catchError((Object _) {}).then((_) => write());
+    _writes = next;
+    return next;
+  }
+
   Future<void> _commitChanges({
     required bool provenanceChanged,
     required bool dismissedChanged,
     required bool noticeChanged,
   }) async {
-    if (provenanceChanged) {
-      await _persistProvenance();
-    }
-    if (dismissedChanged) {
-      await preferences.remove(dismissedKey);
+    if (provenanceChanged || dismissedChanged) {
+      await _enqueueWrite(() async {
+        if (provenanceChanged) {
+          await _persistProvenance();
+        }
+        if (dismissedChanged) {
+          await _persistDismissed();
+        }
+      });
     }
     if ((provenanceChanged || dismissedChanged || noticeChanged) &&
         !_disposed) {
@@ -403,13 +414,25 @@ class ContinueReadingState extends ChangeNotifier {
     final target = currentTarget();
     if (target == null) return;
     _dismissed = (bookId: target.book.id, updatedAt: target.updatedAt);
-    await preferences.setString(
-      dismissedKey,
-      jsonEncode({'bookId': target.book.id, 'updatedAt': target.updatedAt}),
-    );
+    await _enqueueWrite(_persistDismissed);
     if (!_disposed) {
       notifyListeners();
     }
+  }
+
+  Future<void> _persistDismissed() async {
+    final dismissed = _dismissed;
+    if (dismissed == null) {
+      await preferences.remove(dismissedKey);
+      return;
+    }
+    await preferences.setString(
+      dismissedKey,
+      jsonEncode({
+        'bookId': dismissed.bookId,
+        'updatedAt': dismissed.updatedAt,
+      }),
+    );
   }
 
   void dismissLiveNotice() {

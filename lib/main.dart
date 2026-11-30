@@ -590,6 +590,7 @@ class _NovelAppState extends State<NovelApp> with WidgetsBindingObserver {
         novel: notice.book,
         state: state,
         repository: repository,
+        initialPosition: notice.position,
       ),
       reduceMotion: state.reduceMotion,
     );
