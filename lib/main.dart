@@ -566,6 +566,38 @@ class _NovelAppState extends State<NovelApp> with WidgetsBindingObserver {
     }
   }
 
+  Future<void> _continueSyncedBook(LanSyncNotice notice) async {
+    final context = _navigator.currentState?.overlay?.context;
+    if (context == null || !context.mounted) {
+      throw const FormatException('阅读器暂未准备好，请重试');
+    }
+    final sync = _lanSync;
+    if (sync == null) {
+      throw const FormatException('局域网续读暂未准备好，请重试');
+    }
+    if (!identical(sync.syncNotice, notice)) {
+      throw const FormatException('续读提醒已更新，请重新选择');
+    }
+    await state.rememberNovel(notice.book);
+    if (!mounted || !context.mounted || !identical(sync.syncNotice, notice)) {
+      return;
+    }
+    await _readerHandoff.open(
+      bookId: notice.book.id,
+      position: notice.position,
+      reuseCurrentReader: true,
+      page: ReaderLoaderPage(
+        novel: notice.book,
+        state: state,
+        repository: repository,
+      ),
+      reduceMotion: state.reduceMotion,
+    );
+    if (identical(_lanSync?.syncNotice, notice)) {
+      _lanSync?.dismissSyncNotice();
+    }
+  }
+
   Widget _nearbyNotice(Widget notice) => AnimatedBuilder(
     animation: _readerHandoff,
     child: notice,
@@ -744,7 +776,9 @@ class _NovelAppState extends State<NovelApp> with WidgetsBindingObserver {
                                     navigation: _readerHandoff,
                                     child: LanHandoffMonitor(
                                       handoff: _lanSync?.handoff,
+                                      sync: _lanSync,
                                       onContinue: _continueNearbyBook,
+                                      onContinueSync: _continueSyncedBook,
                                       reduceMotion: state.effectiveReduceMotion,
                                       noticeWrapper: _nearbyNotice,
                                       child: child!,

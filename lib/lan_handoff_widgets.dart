@@ -238,11 +238,15 @@ class LanHandoffMonitor extends StatefulWidget {
     required this.child,
     required this.onContinue,
     required this.reduceMotion,
+    this.sync,
+    this.onContinueSync,
     this.noticeWrapper,
   });
   final LanBookHandoff? handoff;
+  final LanReadingSync? sync;
   final Widget child;
   final Future<void> Function(LanHandoffReceipt) onContinue;
+  final Future<void> Function(LanSyncNotice)? onContinueSync;
   final bool reduceMotion;
   final Widget Function(Widget)? noticeWrapper;
   @override
@@ -251,14 +255,14 @@ class LanHandoffMonitor extends StatefulWidget {
 
 class _LanHandoffMonitorState extends State<LanHandoffMonitor> {
   bool _opening = false;
-  Future<void> _continue(
-    LanHandoffReceipt receipt,
+  Future<void> _runContinue(
+    Future<void> Function() action,
     BuildContext noticeContext,
   ) async {
     if (_opening) return;
     setState(() => _opening = true);
     try {
-      await widget.onContinue(receipt);
+      await action();
     } catch (failure) {
       if (noticeContext.mounted) {
         showNovelFeedback(
@@ -273,10 +277,83 @@ class _LanHandoffMonitorState extends State<LanHandoffMonitor> {
     }
   }
 
+  String _formatSyncSubtitle(LanSyncNotice syncNotice) {
+    final trimmedTitle = syncNotice.chapterTitle.trim();
+    final chapterLabel = trimmedTitle.isNotEmpty
+        ? trimmedTitle
+        : '第 ${syncNotice.position.chapter + 1} 章';
+    final hasPercent =
+        syncNotice.position.fraction.isFinite &&
+        (syncNotice.position.fraction > 0 ||
+            syncNotice.book.chapterCount > 0 ||
+            syncNotice.book.chapters.isNotEmpty);
+    final percentPart = hasPercent
+        ? ' (${(syncNotice.position.fraction * 100).round().clamp(0, 100)}%)'
+        : '';
+    return '来自 ${syncNotice.peerName} · $chapterLabel$percentPart';
+  }
+
+  Widget _buildNoticeBanner({
+    required Key key,
+    required String title,
+    required String subtitle,
+    required Widget trailing,
+    bool showContinue = false,
+    Future<void> Function()? onContinue,
+  }) => Material(
+    key: key,
+    color: Colors.transparent,
+    child: ContentPanel(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Row(
+            children: [
+              const ArchiveIcon(CupertinoIcons.device_laptop, size: 19),
+              const SizedBox(width: 10),
+              Expanded(
+                child: AppText(
+                  title,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              trailing,
+            ],
+          ),
+          const SizedBox(height: 6),
+          AppText(subtitle, style: const TextStyle(fontSize: 12, height: 1.6)),
+          if (showContinue) ...[
+            const SizedBox(height: 10),
+            Align(
+              alignment: Alignment.centerRight,
+              child: Builder(
+                builder: (noticeContext) => GlassPillButton(
+                  key: const ValueKey('handoff-continue-reading'),
+                  icon: CupertinoIcons.book,
+                  label: _opening ? '正在准备续读' : '继续阅读',
+                  onPressed: _opening || onContinue == null
+                      ? null
+                      : () => _runContinue(onContinue, noticeContext),
+                ),
+              ),
+            ),
+          ],
+        ],
+      ),
+    ),
+  );
+
   @override
   Widget build(BuildContext context) => Overlay.wrap(
     child: AnimatedBuilder(
-      animation: widget.handoff ?? const AlwaysStoppedAnimation<double>(0),
+      animation: Listenable.merge([?widget.handoff, ?widget.sync]),
       child: widget.child,
       builder: (context, child) {
         final active = widget.handoff?.transfer;
@@ -284,9 +361,10 @@ class _LanHandoffMonitorState extends State<LanHandoffMonitor> {
         final transfer = active?.incoming == true ? active : null,
             receipt = widget.handoff?.received;
         final failure = widget.handoff?.incomingError;
+        final syncNotice = widget.sync?.syncNotice;
         Widget notice = const SizedBox.shrink();
         if (transfer != null || failure != null || receipt != null) {
-          notice = Material(
+          notice = _buildNoticeBanner(
             key: ValueKey(
               transfer != null
                   ? 'handoff-transferring'
@@ -294,80 +372,54 @@ class _LanHandoffMonitorState extends State<LanHandoffMonitor> {
                   ? 'handoff-failed'
                   : 'handoff-received',
             ),
-            color: Colors.transparent,
-            child: ContentPanel(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Row(
-                    children: [
-                      const ArchiveIcon(CupertinoIcons.device_laptop, size: 19),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: AppText(
-                          transfer?.title ??
-                              (failure != null ? '续读未完成' : receipt!.book.title),
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(
-                            fontSize: 14,
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      if (transfer != null)
-                        ArchiveTransferButton(
-                          icon: CupertinoIcons.arrow_right,
-                          label: transfer.cancellable ? '停止传书' : '正在准备续读',
-                          working: true,
-                          value: transfer.progress,
-                          status: transfer.phase,
-                          reduceMotion: widget.reduceMotion,
-                          onPressed: transfer.cancellable
-                              ? widget.handoff!.cancel
-                              : null,
-                        )
-                      else
-                        GlassIconButton(
-                          icon: CupertinoIcons.xmark,
-                          label: '收起续读提醒',
-                          onPressed: failure != null
-                              ? widget.handoff!.dismissError
-                              : widget.handoff!.dismissReceipt,
-                        ),
-                    ],
+            title:
+                transfer?.title ??
+                (failure != null ? '续读未完成' : receipt!.book.title),
+            subtitle: transfer != null
+                ? '${transfer.phase} · ${transfer.device}'
+                : failure ??
+                      (receipt!.online == null
+                          ? '来自 ${receipt.device} · 已准备好阅读位置'
+                          : '来自 ${receipt.device} · 在线书籍，正文由本机加载'),
+            trailing: transfer != null
+                ? ArchiveTransferButton(
+                    icon: CupertinoIcons.arrow_right,
+                    label: transfer.cancellable ? '停止传书' : '正在准备续读',
+                    working: true,
+                    value: transfer.progress,
+                    status: transfer.phase,
+                    reduceMotion: widget.reduceMotion,
+                    onPressed: transfer.cancellable
+                        ? widget.handoff!.cancel
+                        : null,
+                  )
+                : GlassIconButton(
+                    icon: CupertinoIcons.xmark,
+                    label: '收起续读提醒',
+                    onPressed: failure != null
+                        ? widget.handoff!.dismissError
+                        : widget.handoff!.dismissReceipt,
                   ),
-                  const SizedBox(height: 6),
-                  AppText(
-                    transfer != null
-                        ? '${transfer.phase} · ${transfer.device}'
-                        : failure ??
-                              (receipt!.online == null
-                                  ? '来自 ${receipt.device} · 已准备好阅读位置'
-                                  : '来自 ${receipt.device} · 在线书籍，正文由本机加载'),
-                    style: const TextStyle(fontSize: 12, height: 1.6),
-                  ),
-                  if (transfer == null && failure == null) ...[
-                    const SizedBox(height: 10),
-                    Align(
-                      alignment: Alignment.centerRight,
-                      child: Builder(
-                        builder: (noticeContext) => GlassPillButton(
-                          key: const ValueKey('handoff-continue-reading'),
-                          icon: CupertinoIcons.book,
-                          label: _opening ? '正在准备续读' : '继续阅读',
-                          onPressed: _opening
-                              ? null
-                              : () => _continue(receipt!, noticeContext),
-                        ),
-                      ),
-                    ),
-                  ],
-                ],
-              ),
+            showContinue: transfer == null && failure == null,
+            onContinue: receipt == null
+                ? null
+                : () => widget.onContinue(receipt),
+          );
+        } else if (syncNotice != null) {
+          final onContinueSync = widget.onContinueSync;
+          notice = _buildNoticeBanner(
+            key: const ValueKey('sync-notice-banner'),
+            title: syncNotice.book.title,
+            subtitle: _formatSyncSubtitle(syncNotice),
+            trailing: GlassIconButton(
+              icon: CupertinoIcons.xmark,
+              label: '收起续读提醒',
+              onPressed: widget.sync?.dismissSyncNotice,
             ),
+            showContinue: true,
+            onContinue: onContinueSync == null
+                ? null
+                : () => onContinueSync(syncNotice),
           );
         }
         if (widget.noticeWrapper case final wrapper?) {
