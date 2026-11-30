@@ -44,6 +44,10 @@ Cross-platform Flutter light novel reader for **Linovelib (`tw.linovelib.com`)**
   <img src="docs/images/tablet-shelf.png" width="48.5%" alt="平板 · 書架與書籍詳情分欄" />
 </p>
 
+<p align="center">
+  <img src="docs/images/tablet-reader-portrait.png" width="38%" alt="平板直向 · 文庫本單頁橫排閱讀" />
+</p>
+
 ## 核心特色
 
 - **Linovelib 線上整合**：排行、分類、出版文庫、簡繁搜尋（隨包 OpenCC 索引 + 應用內官網 CSE 即時擷取與瀏覽）、分卷目錄與插圖、`tw.linovelib.com` 帳號登入、雲端書架雙向同步、推薦投票與書評檢視／發表。

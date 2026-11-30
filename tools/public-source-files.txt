@@ -305,6 +305,7 @@ docs/images/readme-cover-light.svg
 docs/images/settings.png
 docs/images/tablet-discovery.png
 docs/images/tablet-reader-horizontal.png
+docs/images/tablet-reader-portrait.png
 docs/images/tablet-reader.png
 docs/images/tablet-shelf.png
 ios/.gitignore
