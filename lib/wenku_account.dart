@@ -25,9 +25,11 @@ class CloudBook {
     this.updated = '',
     this.latestChapterId = 0,
     this.latestChapter = '',
+    this.bookmarkChapterId = 0,
+    this.bookmarkChapter = '',
   });
-  final int id, latestChapterId;
-  final String title, updated, latestChapter;
+  final int id, latestChapterId, bookmarkChapterId;
+  final String title, updated, latestChapter, bookmarkChapter;
 }
 
 class CloudUploadResult {
@@ -83,6 +85,11 @@ class WenkuAccount extends ChangeNotifier {
   }) => _unavailable();
   Future<CloudUploadResult> uploadMissing(Set<int> localIds) => _unavailable();
   Future<void> addCloud(int id) => _unavailable();
+  Future<void> saveCloudBookmark({
+    required int bookId,
+    required int chapterId,
+    int page = 1,
+  }) => _unavailable();
   Future<void> removeCloud(int id) => _unavailable();
   Future<void> recommend(int id) => _unavailable();
   Future<void> postReview({

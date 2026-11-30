@@ -9,6 +9,7 @@ import 'app_ui.dart';
 import 'book_identity.dart';
 import 'book_source_badge.dart';
 import 'catalog.dart';
+import 'continue_reading_state.dart';
 import 'lan_reading_sync.dart';
 import 'library_state.dart';
 import 'offline_repository.dart';
@@ -75,7 +76,9 @@ class _ContinueReadingCardState extends State<ContinueReadingCard> {
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    _scopeContinueState = LanSyncScope.maybeOf(context)?.continueState;
+    _scopeContinueState =
+        ContinueReadingScope.maybeOf(context) ??
+        LanSyncScope.maybeOf(context)?.continueState;
     _resolveContinueState();
   }
 

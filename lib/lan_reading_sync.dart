@@ -262,14 +262,19 @@ class LanReadingSync extends ChangeNotifier with WidgetsBindingObserver {
     this.address,
     this.pairings = const LanPairingStore(),
     LanDiscovery? discovery,
-  }) : discovery = discovery ?? LanDiscovery() {
+    ContinueReadingState? continueState,
+  }) : discovery = discovery ?? LanDiscovery(),
+       _ownsContinueState = continueState == null {
     final repo = repository;
-    continueState = ContinueReadingState(
-      state: state,
-      preferences: preferences,
-      books: books,
-      cache: repo is OfflineNovelRepository ? repo.cache : null,
-    )..addListener(_notify);
+    this.continueState =
+        continueState ??
+        ContinueReadingState(
+          state: state,
+          preferences: preferences,
+          books: books,
+          cache: repo is OfflineNovelRepository ? repo.cache : null,
+        );
+    this.continueState.addListener(_notify);
     _snapshotObservedPositions();
   }
   final LibraryState state;
@@ -282,6 +287,7 @@ class LanReadingSync extends ChangeNotifier with WidgetsBindingObserver {
   final InternetAddress? address;
   final LanPairingStore pairings;
   final LanDiscovery discovery;
+  final bool _ownsContinueState;
   late final ContinueReadingState continueState;
   LanSyncNotice? get syncNotice => continueState.liveNotice;
   void dismissSyncNotice() => continueState.dismissLiveNotice();
@@ -1597,7 +1603,7 @@ class LanReadingSync extends ChangeNotifier with WidgetsBindingObserver {
     state.organization.removeListener(_libraryChanged);
     state.historyChanges.removeListener(_historyChanged);
     continueState.removeListener(_notify);
-    continueState.dispose();
+    if (_ownsContinueState) continueState.dispose();
     librarySync?.removeListener(_notify);
     librarySync?.dispose();
     unawaited(stop());

@@ -239,11 +239,13 @@ class LanHandoffMonitor extends StatefulWidget {
     required this.onContinue,
     required this.reduceMotion,
     this.sync,
+    this.continueState,
     this.onContinueSync,
     this.noticeWrapper,
   });
   final LanBookHandoff? handoff;
   final LanReadingSync? sync;
+  final ContinueReadingState? continueState;
   final Widget child;
   final Future<void> Function(LanHandoffReceipt) onContinue;
   final Future<void> Function(LanSyncNotice)? onContinueSync;
@@ -353,7 +355,11 @@ class _LanHandoffMonitorState extends State<LanHandoffMonitor> {
   @override
   Widget build(BuildContext context) => Overlay.wrap(
     child: AnimatedBuilder(
-      animation: Listenable.merge([?widget.handoff, ?widget.sync]),
+      animation: Listenable.merge([
+        ?widget.handoff,
+        ?widget.sync,
+        ?widget.continueState,
+      ]),
       child: widget.child,
       builder: (context, child) {
         final active = widget.handoff?.transfer;
@@ -361,7 +367,8 @@ class _LanHandoffMonitorState extends State<LanHandoffMonitor> {
         final transfer = active?.incoming == true ? active : null,
             receipt = widget.handoff?.received;
         final failure = widget.handoff?.incomingError;
-        final syncNotice = widget.sync?.syncNotice;
+        final syncNotice =
+            widget.sync?.syncNotice ?? widget.continueState?.liveNotice;
         Widget notice = const SizedBox.shrink();
         if (transfer != null || failure != null || receipt != null) {
           notice = _buildNoticeBanner(
@@ -414,7 +421,10 @@ class _LanHandoffMonitorState extends State<LanHandoffMonitor> {
             trailing: GlassIconButton(
               icon: CupertinoIcons.xmark,
               label: '收起续读提醒',
-              onPressed: widget.sync?.dismissSyncNotice,
+              onPressed: () {
+                widget.sync?.dismissSyncNotice();
+                widget.continueState?.dismissLiveNotice();
+              },
             ),
             showContinue: true,
             onContinue: onContinueSync == null

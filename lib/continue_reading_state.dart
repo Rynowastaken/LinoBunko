@@ -1,6 +1,6 @@
 import 'dart:convert';
 
-import 'package:flutter/foundation.dart';
+import 'package:flutter/widgets.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'catalog.dart';
@@ -157,9 +157,13 @@ class ContinueReadingState extends ChangeNotifier {
   static bool isMeaningfulAdvance({
     required ReadingPosition incoming,
     ReadingPosition? current,
+    Duration clockDriftTolerance = const Duration(seconds: 5),
   }) {
     if (current == null) return true;
-    if (incoming.updatedAt <= current.updatedAt + 5000) return false;
+    if (incoming.updatedAt <=
+        current.updatedAt + clockDriftTolerance.inMilliseconds) {
+      return false;
+    }
     return incoming.chapter != current.chapter ||
         (incoming.fraction - current.fraction).abs() >= 0.01;
   }
@@ -249,12 +253,19 @@ class ContinueReadingState extends ChangeNotifier {
     required List<LanSkippedActiveReader> activeReaders,
     required String peerName,
     required Map<int, String> chapterTitles,
+    Duration clockDriftTolerance = const Duration(seconds: 5),
   }) {
     LanSyncNotice? best;
 
     void consider(Novel book, ReadingPosition incoming, ReadingPosition? prev) {
       if (book.id <= 0) return;
-      if (!isMeaningfulAdvance(incoming: incoming, current: prev)) return;
+      if (!isMeaningfulAdvance(
+        incoming: incoming,
+        current: prev,
+        clockDriftTolerance: clockDriftTolerance,
+      )) {
+        return;
+      }
       if ((_dismissedNoticeAt[book.id] ?? -1) >= incoming.updatedAt) return;
       if (best == null || incoming.updatedAt > best!.position.updatedAt) {
         best = LanSyncNotice(
@@ -282,6 +293,7 @@ class ContinueReadingState extends ChangeNotifier {
     required List<LanSkippedActiveReader> activeReaders,
     required String peerName,
     Map<int, String> chapterTitles = const {},
+    Duration clockDriftTolerance = const Duration(seconds: 5),
   }) async {
     final normalizedPeer = peerName.trim();
     if (normalizedPeer.isEmpty) return;
@@ -328,6 +340,7 @@ class ContinueReadingState extends ChangeNotifier {
       activeReaders: activeReaders,
       peerName: normalizedPeer,
       chapterTitles: chapterTitles,
+      clockDriftTolerance: clockDriftTolerance,
     );
     if (candidate != null) {
       final currentNotice = _liveNotice;
@@ -468,4 +481,22 @@ class ContinueReadingState extends ChangeNotifier {
       }),
     );
   }
+}
+
+class ContinueReadingScope extends InheritedWidget {
+  const ContinueReadingScope({
+    super.key,
+    required this.state,
+    required super.child,
+  });
+
+  final ContinueReadingState? state;
+
+  static ContinueReadingState? maybeOf(BuildContext context) => context
+      .dependOnInheritedWidgetOfExactType<ContinueReadingScope>()
+      ?.state;
+
+  @override
+  bool updateShouldNotify(ContinueReadingScope oldWidget) =>
+      oldWidget.state != state;
 }

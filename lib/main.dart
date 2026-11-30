@@ -42,6 +42,7 @@ import 'wenku_shelf_sync.dart';
 import 'publication_catalog.dart';
 import 'lan_reading_sync.dart';
 import 'lan_handoff_widgets.dart';
+import 'continue_reading_state.dart';
 import 'reader_handoff_navigation.dart';
 import 'reader_appearance.dart';
 import 'reader_illustrations.dart';
@@ -98,6 +99,12 @@ Future<void> main() async {
     await reconcileLocalSeries(repository.local!, state);
   }
   final preferences = await SharedPreferences.getInstance();
+  final continueState = ContinueReadingState(
+    state: state,
+    preferences: preferences,
+    books: repository is OfflineNovelRepository ? repository.local : null,
+    cache: repository is OfflineNovelRepository ? repository.cache : null,
+  );
   final linovelibAccount = linovelib != null
       ? LinovelibAccount(client: linovelib.client, preferences: preferences)
       : null;
@@ -109,6 +116,7 @@ Future<void> main() async {
       library: state,
       preferences: preferences,
       network: network,
+      continueState: continueState,
     )..start();
   } else {
     shelfSync = null;
@@ -138,6 +146,7 @@ Future<void> main() async {
     NovelApp(
       state: state,
       repository: repository,
+      continueState: continueState,
       features: features,
       publications: linovelib,
       listening: listening,
@@ -173,6 +182,7 @@ class NovelApp extends StatefulWidget {
     super.key,
     required this.state,
     required this.repository,
+    this.continueState,
     this.features,
     this.publications,
     this.listening,
@@ -182,6 +192,7 @@ class NovelApp extends StatefulWidget {
 
   final LibraryState state;
   final NovelRepository repository;
+  final ContinueReadingState? continueState;
   final WenkuFeatures? features;
   final PublicationCatalog? publications;
   final ListeningController? listening;
@@ -571,15 +582,17 @@ class _NovelAppState extends State<NovelApp> with WidgetsBindingObserver {
     if (context == null || !context.mounted) {
       throw const FormatException('阅读器暂未准备好，请重试');
     }
-    final sync = _lanSync;
-    if (sync == null) {
-      throw const FormatException('局域网续读暂未准备好，请重试');
+    final activeContinue = widget.continueState ?? _lanSync?.continueState;
+    if (activeContinue == null) {
+      throw const FormatException('续读状态暂未准备好，请重试');
     }
-    if (!identical(sync.syncNotice, notice)) {
+    if (!identical(activeContinue.liveNotice, notice)) {
       throw const FormatException('续读提醒已更新，请重新选择');
     }
     await state.rememberNovel(notice.book);
-    if (!mounted || !context.mounted || !identical(sync.syncNotice, notice)) {
+    if (!mounted ||
+        !context.mounted ||
+        !identical(activeContinue.liveNotice, notice)) {
       return;
     }
     await _readerHandoff.open(
@@ -594,8 +607,8 @@ class _NovelAppState extends State<NovelApp> with WidgetsBindingObserver {
       ),
       reduceMotion: state.reduceMotion,
     );
-    if (identical(_lanSync?.syncNotice, notice)) {
-      _lanSync?.dismissSyncNotice();
+    if (identical(activeContinue.liveNotice, notice)) {
+      activeContinue.dismissLiveNotice();
     }
   }
 
@@ -624,6 +637,7 @@ class _NovelAppState extends State<NovelApp> with WidgetsBindingObserver {
       preferences: await SharedPreferences.getInstance(),
       books: (repository as OfflineNovelRepository).local,
       repository: repository,
+      continueState: widget.continueState,
     );
     if (!mounted) {
       sync.dispose();
@@ -767,22 +781,26 @@ class _NovelAppState extends State<NovelApp> with WidgetsBindingObserver {
                           opacity: state.glassOpacity,
                           child: ListeningScope(
                             controller: listening,
-                            child: LanSyncScope(
-                              sync: _lanSync,
-                              child: PublicationCatalogScope(
-                                catalog: publications,
-                                child: WenkuFeaturesScope(
-                                  features: features,
-                                  child: ReaderHandoffScope(
-                                    navigation: _readerHandoff,
-                                    child: LanHandoffMonitor(
-                                      handoff: _lanSync?.handoff,
-                                      sync: _lanSync,
-                                      onContinue: _continueNearbyBook,
-                                      onContinueSync: _continueSyncedBook,
-                                      reduceMotion: state.effectiveReduceMotion,
-                                      noticeWrapper: _nearbyNotice,
-                                      child: child!,
+                            child: ContinueReadingScope(
+                              state: widget.continueState,
+                              child: LanSyncScope(
+                                sync: _lanSync,
+                                child: PublicationCatalogScope(
+                                  catalog: publications,
+                                  child: WenkuFeaturesScope(
+                                    features: features,
+                                    child: ReaderHandoffScope(
+                                      navigation: _readerHandoff,
+                                      child: LanHandoffMonitor(
+                                        handoff: _lanSync?.handoff,
+                                        sync: _lanSync,
+                                        continueState: widget.continueState,
+                                        onContinue: _continueNearbyBook,
+                                        onContinueSync: _continueSyncedBook,
+                                        reduceMotion: state.effectiveReduceMotion,
+                                        noticeWrapper: _nearbyNotice,
+                                        child: child!,
+                                      ),
                                     ),
                                   ),
                                 ),

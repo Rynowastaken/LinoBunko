@@ -318,6 +318,32 @@ class LinovelibAccount extends WenkuAccount {
   });
 
   @override
+  Future<void> saveCloudBookmark({
+    required int bookId,
+    required int chapterId,
+    int page = 1,
+  }) async {
+    _requireAuth();
+    final siteId = LinovelibIds.websiteBook(bookId);
+    final siteChapterId = LinovelibIds.websiteChapter(chapterId);
+    if (siteId == null || siteChapterId == null) return;
+    final clampedPage = page.clamp(1, 999);
+    final result = await _client.postForm(
+      '/modules/article/addbookcase.php?bid=$siteId&cid=$siteChapterId&pid=$clampedPage',
+      const {'ajax_request': '1'},
+      referer: '${LinovelibClient.origin}/novel/$siteId/$siteChapterId.html',
+    );
+    if (_isLoginPage(result.uri, result.document)) {
+      await _clearSessionState();
+      throw const OnlineAuthenticationRequired();
+    }
+    final err = _extractSiteError(result.document);
+    if (err != null && !err.contains('已經在') && !err.contains('已经在')) {
+      throw FormatException(err);
+    }
+  }
+
+  @override
   Future<void> removeCloud(int id) => _runBusy('正在移出云书架…', () async {
     _requireAuth();
     final siteId = LinovelibIds.websiteBook(id);
@@ -951,6 +977,8 @@ class LinovelibAccount extends WenkuAccount {
       var title = '';
       var latestChapter = '';
       var latestChapterId = 0;
+      var bookmarkChapter = '';
+      var bookmarkChapterId = 0;
       var updated = '';
       String? caseId;
 
@@ -981,12 +1009,30 @@ class LinovelibAccount extends WenkuAccount {
         final chapMatch = RegExp(
           r'/novel/\d+/(\d+)\.html',
         ).firstMatch(href);
-        if (chapMatch != null) {
-          latestChapterId = int.tryParse(chapMatch.group(1)!) ?? 0;
+        final cidMatch = RegExp(r'[?&]cid=(\d+)').firstMatch(href);
+        final rawChapId = chapMatch?.group(1) ?? cidMatch?.group(1);
+        if (rawChapId != null) {
+          final siteChapId = int.tryParse(rawChapId) ?? 0;
           final text = normalizeText(a.text);
-          if (text.isNotEmpty) latestChapter = text;
+          if (_isBookmarkLink(container, a, cidMatch != null, text) &&
+              siteChapId > 0 &&
+              siteChapId <= LinovelibIds.maxWebsiteId) {
+            bookmarkChapterId = LinovelibIds.chapter(siteChapId);
+            final cleaned = text
+                .replaceFirst(
+                  RegExp(r'^(?:書簽|書籤|书签)[：:\s]*'),
+                  '',
+                )
+                .trim();
+            if (cleaned.isNotEmpty) bookmarkChapter = cleaned;
+          } else if (chapMatch != null) {
+            latestChapterId = siteChapId;
+            if (text.isNotEmpty) latestChapter = text;
+          }
         }
-        if (chapMatch == null && (bookMatch != null || href.contains('aid='))) {
+        if (chapMatch == null &&
+            cidMatch == null &&
+            (bookMatch != null || href.contains('aid='))) {
           final linkText = normalizeText(a.text);
           if (title.isEmpty &&
               linkText.isNotEmpty &&
@@ -1051,10 +1097,49 @@ class LinovelibAccount extends WenkuAccount {
           updated: updated,
           latestChapterId: latestChapterId,
           latestChapter: latestChapter,
+          bookmarkChapterId: bookmarkChapterId,
+          bookmarkChapter: bookmarkChapter,
         ),
       );
     }
     return (books: books, caseIds: caseIds);
+  }
+
+  bool _isBookmarkLink(
+    Element container,
+    Element link,
+    bool hasCidParam,
+    String text,
+  ) {
+    if (text.contains('最新') || text.contains('更新')) return false;
+    if (hasCidParam) return true;
+    for (
+      Element? node = link;
+      node != null && !identical(node, container);
+      node = node.parent
+    ) {
+      final cls = (node.attributes['class'] ?? '').toLowerCase();
+      if (cls.contains('mark') ||
+          cls.contains('bookmark') ||
+          cls.contains('readed') ||
+          cls.contains('lastread')) {
+        return true;
+      }
+      if (!identical(node, link)) {
+        final parentText = normalizeText(node.text);
+        if (parentText.contains('最新') || parentText.contains('更新')) {
+          return false;
+        }
+      }
+    }
+    return text.contains('書簽') ||
+        text.contains('書籤') ||
+        text.contains('书签') ||
+        text.contains('已讀') ||
+        text.contains('已读') ||
+        text.contains('讀至') ||
+        text.contains('读至') ||
+        text.contains('上次');
   }
 
   WenkuReviewPage _parseReviewsPage(Document doc, int currentPage) {
