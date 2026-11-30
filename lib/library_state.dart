@@ -306,6 +306,29 @@ class ReaderBookmark {
   }
 }
 
+class LanMergedEntry {
+  final Novel book;
+  final ReadingPosition position;
+  final ReadingPosition? previous;
+  const LanMergedEntry(this.book, this.position, this.previous);
+}
+
+class LanSkippedActiveReader {
+  final Novel book;
+  final ReadingPosition incoming;
+  final ReadingPosition? current;
+  const LanSkippedActiveReader(this.book, this.incoming, this.current);
+}
+
+class LanMergeReport {
+  final List<LanMergedEntry> merged;
+  final List<LanSkippedActiveReader> activeReaders;
+  const LanMergeReport({
+    this.merged = const [],
+    this.activeReaders = const [],
+  });
+}
+
 class LibraryState extends ChangeNotifier {
   LibraryState(
     this._prefs, {
@@ -702,42 +725,99 @@ class LibraryState extends ChangeNotifier {
     };
   }
 
-  Future<int> mergeLanPositions(Map<Novel, ReadingPosition> incoming) async {
+  ReadingPosition? _normalizeLanPosition(Novel book, ReadingPosition position) {
+    final chapter = chapterForPosition(book, position);
+    if (chapter != null) {
+      return ReadingPosition.fromJson({
+        ...position.toJson(),
+        'chapter': chapter,
+        'chapterId': book.chapters[chapter].id,
+      });
+    }
+    // Accept unhydrated online snapshots while rejecting missing local files.
+    final unhydratedOnline =
+        !isLocalBook(book.id) &&
+        book.chapters.isEmpty &&
+        position.chapter >= 0 &&
+        (book.chapterCount <= 0 || position.chapter < book.chapterCount);
+    if (!unhydratedOnline) return null;
+    return ReadingPosition.fromJson({
+      ...position.toJson(),
+      'chapter': position.chapter,
+      'chapterId': position.chapterId,
+    });
+  }
+
+  Future<LanMergeReport> mergeLanPositionsDetailed(
+    Map<Novel, ReadingPosition> incoming,
+  ) async {
     if (_restoreBarrier case final barrier?) {
       await barrier.future;
     }
-    var count = 0;
+    late LanMergeReport report;
     await _queuePositionWrite(() async {
-      final updates = <int, ReadingPosition>{};
+      final updates =
+          <int, ({Novel book, ReadingPosition next, ReadingPosition? previous})>{};
+      final activeReaders = <LanSkippedActiveReader>[];
+      var revealHistory = false;
       for (final entry in incoming.entries) {
         final book = entry.key, position = entry.value;
-        if (_activeReaders.containsKey(book.id) ||
-            position.updatedAt <= (_positions[book.id]?.updatedAt ?? -1)) {
+        final latest =
+            updates[book.id]?.next.updatedAt ??
+            _positions[book.id]?.updatedAt ??
+            -1;
+        if (book.id <= 0 || position.updatedAt <= latest) continue;
+        final normalized = _normalizeLanPosition(book, position);
+        if (normalized == null) continue;
+        if (_activeReaders.containsKey(book.id)) {
+          activeReaders.add(
+            LanSkippedActiveReader(book, normalized, _positions[book.id]),
+          );
           continue;
         }
-        final chapter = chapterForPosition(book, position);
-        if (chapter == null) continue;
-        updates[book.id] = ReadingPosition.fromJson({
-          ...position.toJson(),
-          'chapter': chapter,
-          'chapterId': book.chapters[chapter].id,
-        });
+        if (_hiddenHistory.contains(book.id)) revealHistory = true;
+        updates[book.id] = (
+          book: book,
+          next: normalized,
+          previous: _positions[book.id],
+        );
       }
+      final nextHidden = revealHistory
+          ? ({..._hiddenHistory}..removeAll(updates.keys))
+          : null;
       await _commitLibraryRecords({
         for (final entry in updates.entries) ...{
-          'reading_position_${entry.key}': jsonEncode(entry.value.toJson()),
-          'chapter_${entry.key}': entry.value.chapter,
+          'reading_position_${entry.key}': jsonEncode(entry.value.next.toJson()),
+          'chapter_${entry.key}': entry.value.next.chapter,
         },
+        if (nextHidden != null)
+          'reading_history_hidden': nextHidden.map((id) => '$id').toList(),
       });
-      for (final entry in updates.entries) {
-        _positions[entry.key] = entry.value;
-        _chapters[entry.key] = entry.value.chapter;
-        count++;
+      if (nextHidden != null) {
+        _hiddenHistory
+          ..clear()
+          ..addAll(nextHidden);
       }
-      if (count > 0) _historyChanged();
+      final merged = <LanMergedEntry>[];
+      for (final entry in updates.entries) {
+        final book = entry.value.book;
+        final next = entry.value.next;
+        _positions[entry.key] = next;
+        _chapters[entry.key] = next.chapter;
+        _known[entry.key] ??= book;
+        merged.add(LanMergedEntry(book, next, entry.value.previous));
+      }
+      if (merged.isNotEmpty) _historyChanged();
+      report = LanMergeReport(
+        merged: List.unmodifiable(merged),
+        activeReaders: List.unmodifiable(activeReaders),
+      );
     });
-    return count;
+    return report;
   }
+
+  Future<int> mergeLanPositions(Map<Novel, ReadingPosition> incoming) async =>
+      (await mergeLanPositionsDetailed(incoming)).merged.length;
 
   final Map<int, int> _added = {};
   final Map<int, List<ReaderBookmark>> _bookmarks = {};
