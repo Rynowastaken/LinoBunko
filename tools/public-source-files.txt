@@ -309,6 +309,7 @@ docs/images/tablet-reader-portrait-vertical.png
 docs/images/tablet-reader-portrait.png
 docs/images/tablet-reader.png
 docs/images/tablet-shelf.png
+docs/superpowers/specs/2026-11-30-sync-continue-reading-design.md
 ios/.gitignore
 ios/Flutter/AppFrameworkInfo.plist
 ios/Flutter/Debug.xcconfig
