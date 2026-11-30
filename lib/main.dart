@@ -65,12 +65,9 @@ Future<void> main() async {
       !state.appPalette.themedIcon) {
     await state.refreshSystemPalette();
   }
-  if (chineseLocale(
-        state.language.locale ?? binding.platformDispatcher.locale,
-      ).countryCode !=
-      'CN') {
-    await ChineseText.prepare();
-  }
+  // Always prepare tag/script conversion so Simplified/Traditional tag deduplication
+  // and tag blocking work accurately regardless of OS locale.
+  await ChineseText.prepare();
   await state.loadFonts();
   final network = NetworkStatus();
   await network.start();

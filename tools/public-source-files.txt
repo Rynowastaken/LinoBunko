@@ -45,6 +45,8 @@ android/app/src/main/kotlin/org/mewx/wenku8_flutter/LanDiscoveryPlugin.kt
 android/app/src/main/kotlin/org/mewx/wenku8_flutter/LanReadingConfigPlugin.kt
 android/app/src/main/kotlin/org/mewx/wenku8_flutter/LegacyRecordFolder.kt
 android/app/src/main/kotlin/org/mewx/wenku8_flutter/LinkedTextFile.kt
+android/app/src/main/kotlin/org/mewx/wenku8_flutter/LinovelibCseActivity.kt
+android/app/src/main/kotlin/org/mewx/wenku8_flutter/LinovelibCsePlugin.kt
 android/app/src/main/kotlin/org/mewx/wenku8_flutter/ListeningEnhancementPlugin.kt
 android/app/src/main/kotlin/org/mewx/wenku8_flutter/LocalEnginePlugins.kt
 android/app/src/main/kotlin/org/mewx/wenku8_flutter/LocalTools.kt
@@ -511,6 +513,7 @@ lib/library_toolbar.dart
 lib/library_workspace.dart
 lib/linovelib_account.dart
 lib/linovelib_client.dart
+lib/linovelib_cse.dart
 lib/linovelib_ids.dart
 lib/linovelib_parser.dart
 lib/linovelib_repository.dart

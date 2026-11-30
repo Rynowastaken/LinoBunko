@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:flutter/services.dart' show rootBundle;
@@ -8,6 +9,7 @@ import 'app_language.dart';
 import 'book_search.dart';
 import 'catalog.dart';
 import 'linovelib_client.dart';
+import 'linovelib_cse.dart';
 import 'linovelib_ids.dart';
 import 'linovelib_parser.dart';
 import 'publication_catalog.dart';
@@ -25,9 +27,6 @@ class _IndexedBook {
   const _IndexedBook(this.book, this.aliases);
   final Novel book;
   final List<String> aliases;
-
-  String get titleText =>
-      aliases.isEmpty ? book.title : '${book.title} ${aliases.join(' ')}';
 }
 
 /// Read-only Linovelib source.
@@ -49,9 +48,39 @@ class LinovelibRepository extends NovelRepository
   final _known = <int, Novel>{};
   final _tags = <String, int>{};
   final _publicationSlugs = <int, String>{};
+  final _learnedAliases = <int, Set<String>>{};
+  final _indexById = <int, _IndexedBook>{};
+  final _cseCache =
+      <(String, int), _Cached<({NovelPage page, bool challenge})>>{};
+  String? _lastSearchChallengeQuery;
   List<PublicationLibrary>? _publications;
   DateTime? _publicationsAt;
   Future<List<_IndexedBook>>? _index;
+
+  Future<void> prepareSearchIndex() async {
+    await _loadIndex();
+  }
+
+  bool hasSearchChallengeFor(String query) =>
+      _lastSearchChallengeQuery != null &&
+      _lastSearchChallengeQuery == query.trim() &&
+      query.trim().isNotEmpty;
+
+  List<String> aliasesFor(int id) {
+    final result = <String>{
+      ...?_indexById[id]?.aliases,
+      if (_details[id]?.value.title case final title? when title.isNotEmpty)
+        title,
+      ...?_learnedAliases[id],
+    };
+    return result.toList(growable: false);
+  }
+
+  void _recordAlias(int id, String title) {
+    final trimmed = title.trim();
+    if (trimmed.isEmpty) return;
+    _learnedAliases.putIfAbsent(id, () => <String>{}).add(trimmed);
+  }
 
   static const _catalogAsset = 'assets/linovelib_catalog.json';
 
@@ -122,29 +151,12 @@ class LinovelibRepository extends NovelRepository
     }
     final direct = _websiteIdFromQuery(term);
     if (direct != null) return _searchById(direct, page);
-    final index = await _loadIndex();
-    if (index.isNotEmpty) {
-      // The bundled catalogue is traditional Chinese; convert simplified
-      // input before matching so a normal mainland query still finds books.
-      final query = await ChineseText.traditionalSearchQuery(term);
-      final matches = _matchBooks(index, query);
-      if (matches.isNotEmpty) return NovelPage.fromItems(matches, page);
-      // The snapshot cannot contain a brand-new book. Try one public search
-      // engine as a best-effort fallback; failure is an empty result, not a
-      // blocking 429 error.
-      try {
-        return await _webSearch(term, page, refresh: refresh);
-      } catch (_) {
-        return NovelPage(items: const [], page: page, totalPages: 0);
-      }
-    }
-    try {
-      return await _webSearch(term, page, refresh: refresh);
-    } catch (error) {
-      final local = _localSearch(term, page);
-      if (local.items.isNotEmpty) return local;
-      return NovelPage(items: const [], page: page, totalPages: 0);
-    }
+    return _searchWithCatalogAndCse(
+      term,
+      field: BookSearchField.all,
+      page: page,
+      refresh: refresh,
+    );
   }
 
   @override
@@ -187,36 +199,105 @@ class LinovelibRepository extends NovelRepository
     if (field == BookSearchField.all && _websiteIdFromQuery(term) != null) {
       return _searchById(_websiteIdFromQuery(term)!, page);
     }
-    final index = await _loadIndex();
-    if (index.isNotEmpty) {
-      final query = await ChineseText.traditionalSearchQuery(term);
-      final matches = _matchBooks(index, query, field: field);
-      if (matches.isNotEmpty) return NovelPage.fromItems(matches, page);
-      try {
-        final web = await _webSearch(term, page, refresh: refresh);
-        final pattern = BookSearch(query, field: field);
-        final filtered = web.items
-            .where(
-              (book) => pattern.matches(
-                title: book.title,
-                author: book.author,
-                tags: book.genre,
-                summary: book.summary,
-                id: '${book.id}',
-              ),
-            )
-            .toList(growable: false);
-        return NovelPage.fromItems(filtered, page);
-      } catch (_) {
-        return NovelPage(items: const [], page: page, totalPages: 0);
-      }
-    }
-    return super.searchFilteredPage(
-      query,
+    return _searchWithCatalogAndCse(
+      term,
       field: field,
       page: page,
       refresh: refresh,
     );
+  }
+
+  Future<NovelPage> _searchWithCatalogAndCse(
+    String term, {
+    required BookSearchField field,
+    required int page,
+    required bool refresh,
+  }) async {
+    await ChineseText.prepare();
+    final index = await _loadIndex();
+    final query = await ChineseText.traditionalSearchQuery(term);
+    final entries = index.isNotEmpty
+        ? index
+        : _known.values
+              .map((book) => _IndexedBook(book, const []))
+              .toList(growable: false);
+    final localMatches = _matchBooks(entries, query, field: field);
+    final localPage = NovelPage.fromItems(localMatches, page);
+
+    if (field == BookSearchField.author && localMatches.isNotEmpty) {
+      return localPage;
+    }
+
+    if (LinovelibCse.supported) {
+      try {
+        final cse = await _cseSearch(term, page: page, refresh: refresh);
+        if (cse.challenge) {
+          _lastSearchChallengeQuery = term;
+          return localPage;
+        }
+        if (_lastSearchChallengeQuery == term) {
+          _lastSearchChallengeQuery = null;
+        }
+        var cseItems = cse.page.items;
+        if (field == BookSearchField.author) {
+          final authorPattern = BookSearch(query, field: BookSearchField.author);
+          cseItems = cseItems
+              .where(
+                (book) =>
+                    sameNovelAuthor(book.author, query) ||
+                    authorPattern.matches(
+                      title: book.title,
+                      author: book.author,
+                      tags: book.genre,
+                      summary: book.summary,
+                      id: '${book.id}',
+                      scriptFold: ChineseText.traditionalVariant,
+                    ),
+              )
+              .toList(growable: false);
+        }
+        if (cseItems.isNotEmpty) {
+          final ordered = <int, Novel>{};
+          final titleMatcher = BookSearch(query, field: BookSearchField.title);
+          bool matchesTitle(Novel book) => titleMatcher.matches(
+            title: book.title,
+            author: book.author,
+            tags: book.genre,
+            id: '${book.id}',
+            extraTitles: aliasesFor(book.id),
+            scriptFold: ChineseText.traditionalVariant,
+          );
+          if (field == BookSearchField.title) {
+            for (final item in cseItems) {
+              if (matchesTitle(item)) ordered[item.id] = item;
+            }
+            for (final item in localPage.items) {
+              ordered.putIfAbsent(item.id, () => item);
+            }
+            for (final item in cseItems) {
+              ordered.putIfAbsent(item.id, () => item);
+            }
+          } else {
+            for (final item in cseItems) {
+              ordered[item.id] = item;
+            }
+            for (final item in localPage.items) {
+              ordered.putIfAbsent(item.id, () => item);
+            }
+          }
+          final cseTotal = cse.page.totalPages ?? page;
+          final localTotal = localPage.totalPages ?? page;
+          return NovelPage(
+            items: List.unmodifiable(ordered.values),
+            page: page,
+            totalPages: math.max(cseTotal, localTotal),
+          );
+        }
+      } catch (_) {}
+    }
+
+    if (localMatches.isNotEmpty) return localPage;
+    return NovelPage(items: const [], page: page, totalPages: 0);
   }
 
   @override
@@ -446,6 +527,7 @@ class LinovelibRepository extends NovelRepository
     }
     _details[id] = _Cached(novel, DateTime.now());
     _known[id] = novel;
+    _recordAlias(novel.id, novel.title);
     return novel;
   }
 
@@ -486,33 +568,90 @@ class LinovelibRepository extends NovelRepository
     }
   }
 
-  Future<NovelPage> _webSearch(
-    String query,
-    int page, {
+  Future<({NovelPage page, bool challenge})> _cseSearch(
+    String query, {
+    required int page,
     required bool refresh,
   }) async {
-    final uri = Uri.https('search.brave.com', '/search', {
-      'q': 'site:tw.linovelib.com $query',
-      'source': 'web',
-      if (page > 1) 'offset': '${page - 1}',
-    });
-    final document = await _client.documentUri(
-      uri,
-      refresh: refresh,
-      ttl: _searchTtl,
+    final key = (query, page);
+    if (!refresh) {
+      final cached = _cseCache[key];
+      if (cached != null && cached.fresh(_searchTtl)) {
+        return cached.value;
+      }
+    }
+    final response = await LinovelibCse.fetch(query, page: page);
+    if (response.isChallenge) {
+      final challengeResult = (
+        page: NovelPage(items: const [], page: page, totalPages: page),
+        challenge: true,
+      );
+      _cseCache[key] = _Cached(challengeResult, DateTime.now());
+      return challengeResult;
+    }
+    if (!response.isOk) {
+      throw FormatException('CSE search status: ${response.status}');
+    }
+    final parsed = parseSearchEntriesWithRank([
+      for (final entry in response.items)
+        (url: entry.url, title: entry.title, snippet: entry.snippet),
+    ]);
+    final enriched = <Novel>[];
+    for (final hit in parsed) {
+      final merged = _mergeSearchHitWithCatalog(hit.novel, hit.rank);
+      _known[merged.id] = _known[merged.id] ?? merged;
+      enriched.add(merged);
+    }
+    final totalPages = response.hasMore
+        ? math.max(response.totalPages, page + 1)
+        : (enriched.isEmpty ? 0 : page);
+    final result = (
+      page: NovelPage(
+        items: List.unmodifiable(enriched),
+        page: page,
+        totalPages: totalPages,
+      ),
+      challenge: false,
     );
-    final items = parseSearchResults(document);
-    final totalPages = items.length >= 10 ? page + 1 : page;
-    return NovelPage(items: items, page: page, totalPages: totalPages);
+    _cseCache[key] = _Cached(result, DateTime.now());
+    return result;
   }
 
-  NovelPage _localSearch(String query, int page) => NovelPage.fromItems(
-    _matchBooks(
-      _known.values.map((book) => _IndexedBook(book, const [])),
-      query,
-    ),
-    page,
-  );
+  Novel _mergeSearchHitWithCatalog(Novel hit, int rank) {
+    final base = _details[hit.id]?.value ?? _indexById[hit.id]?.book;
+    if (base == null) return hit;
+    final indexed = _indexById[hit.id];
+    var bestTitle = base.title;
+    if (rank == 2 && hit.title.isNotEmpty && hit.title != base.title) {
+      bestTitle = hit.title;
+      _recordAlias(hit.id, hit.title);
+    } else if (base.title.endsWith('...') && indexed != null) {
+      for (final alias in indexed.aliases) {
+        if (!alias.endsWith('...') && alias.length > bestTitle.length) {
+          bestTitle = alias;
+        }
+      }
+    }
+    final author = base.author.isNotEmpty ? base.author : hit.author;
+    final summary = base.summary.isNotEmpty ? base.summary : hit.summary;
+    final cover = (base.coverUrl != null && base.coverUrl!.isNotEmpty)
+        ? base.coverUrl
+        : hit.coverUrl;
+    return Novel(
+      id: base.id,
+      title: bestTitle,
+      author: author,
+      genre: base.genre,
+      summary: summary,
+      colors: base.colors,
+      chapters: base.chapters,
+      isComplete: base.isComplete,
+      coverUrl: cover,
+      lastUpdate: base.lastUpdate,
+      chapterCount: base.chapterCount,
+      navigation: base.navigation,
+    );
+  }
 
   Future<List<_IndexedBook>> _loadIndex() => _index ??= _readIndex();
 
@@ -565,6 +704,9 @@ class LinovelibRepository extends NovelRepository
           ),
         );
       }
+      _indexById
+        ..clear()
+        ..addEntries(books.map((entry) => MapEntry(entry.book.id, entry)));
       return List.unmodifiable(books);
     } catch (_) {
       // A preview build or an older asset set may omit the generated index;
@@ -582,11 +724,17 @@ class LinovelibRepository extends NovelRepository
     return entries
         .where(
           (entry) => pattern.matches(
-            title: entry.titleText,
+            title: entry.book.title,
             author: entry.book.author,
             tags: entry.book.genre,
             summary: entry.book.summary,
             id: '${entry.book.id}',
+            extraTitles: [
+              ...entry.aliases,
+              ...?_learnedAliases[entry.book.id],
+            ],
+            extraIds: searchableBookIds(entry.book.id),
+            scriptFold: ChineseText.traditionalVariant,
           ),
         )
         .map((entry) => entry.book)

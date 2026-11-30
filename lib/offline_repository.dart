@@ -3,8 +3,10 @@ import 'dart:collection';
 
 import 'package:flutter/foundation.dart';
 
+import 'app_language.dart';
 import 'catalog.dart';
 import 'book_search.dart';
+import 'linovelib_repository.dart';
 import 'offline_cache.dart';
 import 'local_books.dart';
 import 'network_status.dart';
@@ -162,6 +164,16 @@ class OfflineNovelRepository extends FrameChangeNotifier
     bool refresh = false,
   }) => remote.searchPage(query, page: page, refresh: refresh);
 
+  List<String> aliasesFor(int id) => remote is LinovelibRepository
+      ? (remote as LinovelibRepository).aliasesFor(id)
+      : const [];
+
+  Future<void> prepareSearchIndex() async {
+    if (remote case final LinovelibRepository linovelib) {
+      await linovelib.prepareSearchIndex();
+    }
+  }
+
   @override
   Future<NovelPage> searchFilteredPage(
     String query, {
@@ -178,6 +190,8 @@ class OfflineNovelRepository extends FrameChangeNotifier
       );
     }
     await cache.load();
+    await ChineseText.prepare();
+    await prepareSearchIndex();
     final pattern = BookSearch(query, field: field);
     final books = <int, Novel>{
       for (final entry in cache.books)
@@ -193,6 +207,9 @@ class OfflineNovelRepository extends FrameChangeNotifier
               tags: book.genre,
               summary: book.summary,
               id: '${book.id}',
+              extraTitles: aliasesFor(book.id),
+              extraIds: searchableBookIds(book.id),
+              scriptFold: ChineseText.traditionalVariant,
             ),
           )
           .toList(),

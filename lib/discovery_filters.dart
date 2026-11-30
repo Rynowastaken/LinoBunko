@@ -64,10 +64,9 @@ class _DiscoveryFiltersState extends State<DiscoveryFilters> {
   bool _loadingPublications = false;
   String? _publicationError;
   Set<String> get _editing => mode == 'blocked' ? blocked : selected;
-  bool _isSelected(String tag) => mode == 'blocked'
-      ? blocked.any((value) => _tagKey(value) == _tagKey(tag))
-      : selected.contains(tag);
-  String _tagKey(String value) => value.trim().toLowerCase();
+  bool _isSelected(String tag) =>
+      _editing.any((value) => _tagKey(value) == _tagKey(tag));
+  String _tagKey(String value) => bookTagKey(value);
   @override
   void initState() {
     super.initState();
@@ -179,33 +178,43 @@ class _DiscoveryFiltersState extends State<DiscoveryFilters> {
 
   @override
   Widget build(BuildContext context) {
-    final frequency = <String, int>{
-      for (final tag in [
-        ...BookTagCatalog.shared.suggestions,
-        ...widget.availableTags,
-        ...selected,
-        ...blocked,
-      ])
-        tag: 0,
-    };
+    final counts = <String, int>{};
+    final labels = <String, String>{};
+    void register(String tag, {bool prefer = false, int addCount = 0}) {
+      final key = _tagKey(tag);
+      if (key.isEmpty) return;
+      counts[key] = (counts[key] ?? 0) + addCount;
+      if (prefer || !labels.containsKey(key)) labels[key] = tag.trim();
+    }
+
     for (final book in widget.books) {
       for (final tag in book.tags) {
-        frequency.update(tag, (n) => n + 1, ifAbsent: () => 1);
+        register(tag, prefer: true, addCount: 1);
       }
     }
-    final candidates = mode == 'blocked'
-        ? {for (final tag in frequency.keys) _tagKey(tag): tag}.values
-        : frequency.keys;
+    for (final tag in [
+      ...widget.availableTags,
+      ...selected,
+      ...blocked,
+    ]) {
+      register(tag, prefer: true);
+    }
+    for (final tag in BookTagCatalog.shared.suggestions) {
+      register(tag);
+    }
     final tags =
-        candidates
+        labels.values
             .where(
               (tag) =>
                   _isSelected(tag) ||
-                  tag.toLowerCase().contains(query.text.trim().toLowerCase()),
+                  tag.toLowerCase().contains(query.text.trim().toLowerCase()) ||
+                  _tagKey(tag).contains(_tagKey(query.text)),
             )
             .toList()
           ..sort((a, b) {
-            final order = frequency[b]!.compareTo(frequency[a]!);
+            final order = (counts[_tagKey(b)] ?? 0).compareTo(
+              counts[_tagKey(a)] ?? 0,
+            );
             return order == 0 ? a.compareTo(b) : order;
           });
     return SingleChildScrollView(

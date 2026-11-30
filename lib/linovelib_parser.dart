@@ -462,64 +462,99 @@ List<LinovelibPublication> parsePublicationLibraries(Document document) {
   return List.unmodifiable(result);
 }
 
+Uri? _unwrapLinovelibUri(String raw, {int depth = 0}) {
+  final parsed = Uri.tryParse(raw.trim());
+  if (parsed == null) return null;
+  final host = parsed.host.toLowerCase();
+  if (host == 'linovelib.com' || host.endsWith('.linovelib.com')) {
+    return parsed;
+  }
+  if (depth >= 2) return null;
+  for (final key in const ['q', 'url', 'uddg']) {
+    final nested = parsed.queryParameters[key];
+    if (nested != null && nested.isNotEmpty) {
+      final resolved = _unwrapLinovelibUri(nested, depth: depth + 1);
+      if (resolved != null) return resolved;
+    }
+  }
+  return null;
+}
+
+({Novel novel, int rank})? _parseSearchHit(
+  String rawUrl,
+  String rawTitle,
+  String snippet,
+) {
+  final uri = _unwrapLinovelibUri(rawUrl);
+  if (uri == null) return null;
+  final match = RegExp(r'^/novel/(\d+)(?:/|\.html|$)').firstMatch(uri.path);
+  if (match == null) return null;
+  final id = int.tryParse(match.group(1)!);
+  if (id == null || id <= 0 || id > LinovelibIds.maxWebsiteId) return null;
+
+  final text = normalizeText(rawTitle);
+  final tail = text.split('›').last.trim();
+  var title = tail.replaceFirst(
+    RegExp(r'^(?:catalog|vol_\d+(?:\.html)?|\d+(?:\.html)?)\s*'),
+    '',
+  );
+  for (final suffix in ['小說線上看', '線上看', '在線閱讀', '在線', '_嗶哩輕小說', '- 嗶哩輕小說']) {
+    title = title.split(suffix).first.trim();
+  }
+  title = title.replaceFirst(RegExp(r'_[^_]+作品(?:_.*)?$'), '').trim();
+  if (title.isEmpty) return null;
+  final author =
+      RegExp(r'_([^_]+)作品_').firstMatch(text)?.group(1)?.trim() ?? '';
+  final rank =
+      RegExp(r'^/novel/\d+(?:\.html)?$|^/novel/\d+/catalog$').hasMatch(uri.path)
+      ? 2
+      : RegExp(r'^/novel/\d+/vol_').hasMatch(uri.path)
+      ? 1
+      : 0;
+  return (
+    novel: Novel(
+      id: LinovelibIds.book(id),
+      title: title,
+      author: author,
+      genre: '',
+      summary: normalizeText(snippet),
+      colors: linovelibColorsFor(id),
+      coverUrl:
+          'https://tw.linovelib.com/files/article/image/'
+          '${id ~/ 1000}/$id/${id}s.jpg',
+    ),
+    rank: rank,
+  );
+}
+
+List<({Novel novel, int rank})> parseSearchEntriesWithRank(
+  Iterable<({String url, String title, String snippet})> entries,
+) {
+  final best = <int, ({Novel novel, int rank})>{};
+  for (final entry in entries) {
+    final parsed = _parseSearchHit(entry.url, entry.title, entry.snippet);
+    if (parsed == null) continue;
+    final id = parsed.novel.id;
+    final existing = best[id];
+    if (existing == null || parsed.rank > existing.rank) {
+      best[id] = parsed;
+    }
+  }
+  return List.unmodifiable(best.values);
+}
+
 /// Normalizes public search-result links to lightweight book cards. Search
 /// engines also index catalog and volume pages, so only the `/novel/{id}`
 /// prefix is used. Titles/authors come from the result title, avoiding a burst
 /// of detail requests just to render a result list.
 List<Novel> parseSearchResults(Document document) {
-  final cards =
-      <int, ({String title, String author, String cover, bool canonical})>{};
-  for (final anchor in document.querySelectorAll('a[href]')) {
-    final raw = anchor.attributes['href'] ?? '';
-    final uri = Uri.tryParse(raw);
-    if (uri == null ||
-        !(uri.host == 'tw.linovelib.com' ||
-            uri.host.endsWith('.linovelib.com'))) {
-      continue;
-    }
-    final match = RegExp(r'^/novel/(\d+)(?:/|\.html|$)').firstMatch(uri.path);
-    if (match == null) continue;
-    final id = int.tryParse(match.group(1)!);
-    if (id == null || id <= 0 || id > LinovelibIds.maxWebsiteId) continue;
-
-    final text = normalizeText(anchor.text);
-    final tail = text.split('›').last.trim();
-    var title = tail.replaceFirst(
-      RegExp(r'^(?:catalog|vol_\d+(?:\.html)?|\d+(?:\.html)?)\s*'),
-      '',
-    );
-    for (final suffix in ['小說線上看', '線上看', '在線閱讀', '在線', '_嗶哩輕小說']) {
-      title = title.split(suffix).first.trim();
-    }
-    title = title.replaceFirst(RegExp(r'_[^_]+作品_.*$'), '').trim();
-    if (title.isEmpty) continue;
-    final author =
-        RegExp(r'_([^_]+)作品_').firstMatch(text)?.group(1)?.trim() ?? '';
-    final canonical = RegExp(
-      r'^/novel/\d+(?:\.html)?$|^/novel/\d+/catalog$|^/novel/\d+/vol_',
-    ).hasMatch(uri.path);
-    final existing = cards[id];
-    if (existing == null || (!existing.canonical && canonical)) {
-      cards[id] = (
-        title: title,
-        author: author,
-        cover:
-            'https://tw.linovelib.com/files/article/image/'
-            '${id ~/ 1000}/$id/${id}s.jpg',
-        canonical: canonical,
-      );
-    }
-  }
-  return List.unmodifiable([
-    for (final entry in cards.entries)
-      Novel(
-        id: LinovelibIds.book(entry.key),
-        title: entry.value.title,
-        author: entry.value.author,
-        genre: '',
-        summary: '',
-        colors: linovelibColorsFor(entry.key),
-        coverUrl: entry.value.cover,
+  final parsed = parseSearchEntriesWithRank([
+    for (final anchor in document.querySelectorAll('a[href]'))
+      (
+        url: anchor.attributes['data-ctorig'] ?? anchor.attributes['href'] ?? '',
+        title: anchor.text,
+        snippet: '',
       ),
   ]);
+  return List.unmodifiable([for (final entry in parsed) entry.novel]);
 }

@@ -32,7 +32,7 @@ Cross-platform Flutter light novel reader for **Linovelib (`tw.linovelib.com`)**
 
 ## 核心特色
 
-- **Linovelib 線上整合**：排行、分類、出版文庫、簡繁搜尋（隨包 OpenCC 索引 + Brave 備援 + 官網 CSE）、分卷目錄與插圖、`tw.linovelib.com` 帳號登入、雲端書架雙向同步、推薦投票與書評檢視／發表。
+- **Linovelib 線上整合**：排行、分類、出版文庫、簡繁搜尋（隨包 OpenCC 索引 + 應用內官網 CSE 即時擷取與瀏覽）、分卷目錄與插圖、`tw.linovelib.com` 帳號登入、雲端書架雙向同步、推薦投票與書評檢視／發表。
 - **文庫本（`105:148`）閱讀版面**：平板與手機直向維持專注單頁、橫向及摺疊屏展開自動雙頁對開；支援橫排、日系直排（Tategaki）與捲動模式、可下載字體（SIL OFL 1.1）與自訂配色。
 - **本機書庫與多端工具**：支援 EPUB／TXT／MOBI／AZW3／PDF／DOCX 等格式匯入、立體書架、Edge TTS／系統語音聽書、離線詞典、閱讀統計報告與桌面小工具。
 - **獨立更新與上游互通性**：應用內檢查更新直接對接 `Rynowastaken/LinoBunko` Releases；區域網續讀（`_wenkuread._tcp.`）、WebDAV／S3 與本機備份可與上游互通**本機書籍**，線上書目（`LN-` 命名空間）彼此隔離。
@@ -43,10 +43,10 @@ Cross-platform Flutter light novel reader for **Linovelib (`tw.linovelib.com`)**
 
 | 架構 | 檔案 |
 | :-- | :-- |
-| ARM64 手機／平板（推薦） | `LinoBunko-v0.5.3-linovelib-arm64-v8a.apk` |
-| 32 位元 ARM | `LinoBunko-v0.5.3-linovelib-armeabi-v7a.apk` |
-| x86_64 模擬器／裝置 | `LinoBunko-v0.5.3-linovelib-x86_64.apk` |
-| 通用包 | `LinoBunko-v0.5.3-linovelib-universal.apk` |
+| ARM64 手機／平板（推薦） | `LinoBunko-v0.5.4-linovelib-arm64-v8a.apk` |
+| 32 位元 ARM | `LinoBunko-v0.5.4-linovelib-armeabi-v7a.apk` |
+| x86_64 模擬器／裝置 | `LinoBunko-v0.5.4-linovelib-x86_64.apk` |
+| 通用包 | `LinoBunko-v0.5.4-linovelib-universal.apk` |
 
 ```bash
 git clone https://github.com/Rynowastaken/LinoBunko.git && cd LinoBunko

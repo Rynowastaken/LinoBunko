@@ -42,9 +42,6 @@ class LinovelibClient {
   static const userAgent =
       'Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 '
       '(KHTML, like Gecko) Chrome/120.0 Mobile Safari/537.36';
-  static const _desktopUserAgent =
-      'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 '
-      '(KHTML, like Gecko) Chrome/124 Safari/537.36';
 
   static const _pageTtl = Duration(minutes: 8);
   static const _maxPages = 48;
@@ -280,10 +277,7 @@ class LinovelibClient {
           if (pace) await _pace(currentUri);
           final request = await _http.openUrl(currentMethod, currentUri);
           request.followRedirects = false;
-          request.headers.set(
-            HttpHeaders.userAgentHeader,
-            currentUri.host == 'search.brave.com' ? _desktopUserAgent : userAgent,
-          );
+          request.headers.set(HttpHeaders.userAgentHeader, userAgent);
           request.headers.set(HttpHeaders.acceptHeader, accept);
           request.headers.set(HttpHeaders.acceptLanguageHeader, 'zh-TW,zh;q=0.9');
           if (currentReferer != null) {

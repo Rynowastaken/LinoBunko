@@ -1,3 +1,5 @@
+import 'app_language.dart';
+
 /// Shared, offline-ready suggestions for online filters and local book editing.
 ///
 /// These are editorial common presets, not a copy of the site's authenticated
@@ -84,8 +86,13 @@ String _halfWidth(String value) => String.fromCharCodes(
   ),
 );
 
-/// ASCII case and full-width Latin input do not create duplicate tags.
-String bookTagKey(String value) => _halfWidth(value).trim().toLowerCase();
+/// ASCII case, full-width Latin input, and Simplified/Traditional Chinese
+/// variants share one canonical tag key.
+String bookTagKey(String value) {
+  final normalized = _halfWidth(value).trim();
+  if (normalized.isEmpty) return '';
+  return ChineseText.traditionalVariant(normalized).toLowerCase();
+}
 
 /// Shares Novel.genre's separator contract so a saved tag round-trips exactly.
 List<String> normalizeBookTags(Iterable<String> values) {

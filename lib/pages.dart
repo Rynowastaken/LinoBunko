@@ -56,6 +56,10 @@ import 'library_toolbar.dart';
 import 'library_workspace.dart';
 import 'library_reflow.dart';
 import 'library_search_repository.dart';
+import 'linovelib_cse.dart';
+import 'linovelib_ids.dart';
+import 'linovelib_parser.dart' show linovelibColorsFor;
+import 'linovelib_repository.dart';
 import 'listening/controller.dart';
 import 'listening/models.dart' show hasSpeechText, ListeningPhase;
 import 'listening/widgets.dart';
@@ -505,6 +509,18 @@ class HomeShellState extends State<HomeShell> with TickerProviderStateMixin {
     _dismissSearchKeyboard();
   }
 
+  void _searchInDiscovery(String query) {
+    final trimmed = query.trim();
+    setState(() => _searchScope = 0);
+    _searchText.value = TextEditingValue(
+      text: trimmed,
+      selection: TextSelection.collapsed(offset: trimmed.length),
+    );
+    _searchStarted = true;
+    _searchFeed.searchFor(trimmed);
+    _dismissSearchKeyboard();
+  }
+
   void _scrollTabToTop(int index) {
     for (final position in _tabScrolls[index].positions.toList()) {
       if (position.pixels <= position.minScrollExtent) continue;
@@ -646,6 +662,12 @@ class HomeShellState extends State<HomeShell> with TickerProviderStateMixin {
                                   repository: widget.repository,
                                   onOpenBook: _dismissSearchKeyboard,
                                   allowBlockedTags: _searchScope == 0,
+                                  allowWebSearch: _searchScope == 0,
+                                  onSearchDiscovery: _searchScope == 0
+                                      ? null
+                                      : () => _searchInDiscovery(
+                                          _activeSearch.query,
+                                        ),
                                   showSources:
                                       _searchScope == 1 &&
                                       widget.state.combinedShelf,
@@ -915,7 +937,11 @@ class HomeShellState extends State<HomeShell> with TickerProviderStateMixin {
           inputKey: const ValueKey('expanded-search-input'),
           embedded: true,
           showLeading: false,
-          hint: _activeSearch.searchField.hint,
+          hint: switch (_searchScope) {
+            1 => '书架 · ${_activeSearch.searchField.hint}',
+            2 => '本地 · ${_activeSearch.searchField.hint}',
+            _ => _activeSearch.searchField.hint,
+          },
           controller: _searchText,
           focusNode: _searchFocus,
           onSubmitted: (query) {
@@ -3728,18 +3754,65 @@ class InlineSearchResults extends StatelessWidget {
     required this.feed,
     required this.onOpenBook,
     this.onRecall,
+    this.onSearchDiscovery,
     this.emptyQueryTitle = '你可能会喜欢',
     this.showSources = false,
     this.fromCache = false,
     this.allowBlockedTags = false,
+    this.allowWebSearch = false,
   });
   final LibraryState state;
   final NovelRepository repository;
   final NovelFeedController feed;
   final VoidCallback onOpenBook;
   final ValueChanged<String>? onRecall;
+  final VoidCallback? onSearchDiscovery;
   final String emptyQueryTitle;
-  final bool showSources, fromCache, allowBlockedTags;
+  final bool showSources, fromCache, allowBlockedTags, allowWebSearch;
+
+  bool get _hasCseChallenge {
+    final repo = repository is OfflineNovelRepository
+        ? (repository as OfflineNovelRepository).remote
+        : repository;
+    return repo is LinovelibRepository && repo.hasSearchChallengeFor(feed.query);
+  }
+
+  Future<void> _openInteractiveCse(BuildContext context) async {
+    onOpenBook();
+    final query = feed.query.trim();
+    if (LinovelibCse.supported) {
+      try {
+        final websiteId = await LinovelibCse.openInteractive(query);
+        if (websiteId != null && context.mounted) {
+          final bookId = LinovelibIds.book(websiteId);
+          final cached = await repository.find(bookId);
+          if (!context.mounted) return;
+          final novel =
+              cached ??
+              Novel(
+                id: bookId,
+                title: 'LN-${websiteId.toString().padLeft(5, '0')}',
+                author: '',
+                genre: '',
+                summary: '',
+                colors: linovelibColorsFor(websiteId),
+                coverUrl:
+                    'https://tw.linovelib.com/files/article/image/'
+                    '${websiteId ~/ 1000}/$websiteId/${websiteId}s.jpg',
+              );
+          openDetail(context, novel, state, repository);
+        }
+        return;
+      } catch (_) {}
+    }
+    final opened = await launchUrl(
+      LinovelibCse.uri(query),
+      mode: LaunchMode.externalApplication,
+    );
+    if (!opened && context.mounted) {
+      showNovelFeedback(context, '无法打开浏览器');
+    }
+  }
 
   @override
   Widget build(BuildContext context) => AnimatedBuilder(
@@ -3991,32 +4064,50 @@ class InlineSearchResults extends StatelessWidget {
           ),
         );
       }
+      if (feed.query.trim().isEmpty) {
+        return const ContentNotice(
+          icon: CupertinoIcons.search,
+          title: '搜索作品',
+          message: '输入书名、作者、标签或官网 ID 开始搜索。',
+        );
+      }
       return ContentNotice(
         icon: CupertinoIcons.search,
-        title: feed.searchNotice == null ? '没有找到相关故事' : '部分搜索暂未完成',
+        title: feed.searchNotice != null
+            ? '部分搜索暂未完成'
+            : _hasCseChallenge
+            ? '官网搜索需要验证'
+            : '没有找到相关故事',
         message:
-            feed.searchNotice ?? '试试更短的书名或作者名；新书可用「发现」分类浏览、按官网 ID 搜索，或到官网搜索。',
+            feed.searchNotice ??
+            (_hasCseChallenge
+                ? '请在官网搜索窗口中完成验证后点击作品条目。'
+                : onSearchDiscovery != null
+                ? '当前范围没有匹配作品，可在哔哩轻小说全站中搜索。'
+                : '试试更短的书名或作者名；新书可用「发现」分类浏览、按官网 ID 搜索，或到官网搜索。'),
         onRetry: feed.searchNotice == null ? null : feed.refresh,
         secondaryAction: feed.query.trim().isEmpty
             ? null
             : Padding(
                 padding: const EdgeInsets.only(top: 12),
-                child: GlassTextButton(
-                  key: const ValueKey('search-open-web'),
-                  onPressed: () async {
-                    final uri = Uri.https('cse.google.com', '/cse', {
-                      'cx': '649de34f5e63448cb',
-                      'q': feed.query,
-                    });
-                    final opened = await launchUrl(
-                      uri,
-                      mode: LaunchMode.externalApplication,
-                    );
-                    if (!opened && context.mounted) {
-                      showNovelFeedback(context, '无法打开浏览器');
-                    }
-                  },
-                  child: const AppText('在官网搜索'),
+                child: Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  alignment: WrapAlignment.center,
+                  children: [
+                    if (onSearchDiscovery != null)
+                      GlassTextButton(
+                        key: const ValueKey('search-switch-discovery'),
+                        onPressed: onSearchDiscovery,
+                        child: const AppText('在哔哩轻小说中搜索'),
+                      ),
+                    if (allowWebSearch)
+                      GlassTextButton(
+                        key: const ValueKey('search-open-web'),
+                        onPressed: () => _openInteractiveCse(context),
+                        child: const AppText('在官网搜索'),
+                      ),
+                  ],
                 ),
               ),
       );
@@ -4079,6 +4170,12 @@ class InlineSearchResults extends StatelessWidget {
                               ),
                             ),
                           ),
+                          if (allowWebSearch && feed.query.trim().isNotEmpty)
+                            GlassTextButton(
+                              key: const ValueKey('search-open-web-inline'),
+                              onPressed: () => _openInteractiveCse(context),
+                              child: const AppText('官网搜索'),
+                            ),
                           if (allowBlockedTags)
                             BlockedTagsButton(
                               key: const ValueKey('search-blocked-tags-manage'),

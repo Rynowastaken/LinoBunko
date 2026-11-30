@@ -1,6 +1,8 @@
+import 'app_language.dart';
 import 'catalog.dart';
 import 'book_search.dart';
 import 'library_state.dart';
+import 'linovelib_repository.dart';
 import 'local_books.dart';
 import 'offline_repository.dart';
 import 'bookshelf_scope.dart';
@@ -15,12 +17,14 @@ class LibrarySearchRepository extends NovelRepository {
     this.local,
     this.localOnly = false,
     this.cachedOnly,
+    this.aliasesForBook,
   });
   final NovelRepository source;
   final LibraryState state;
   final LocalBookStore? local;
   final bool localOnly;
   final bool Function()? cachedOnly;
+  final Iterable<String> Function(int id)? aliasesForBook;
   final Map<int, Future<Novel?>> _pending = {};
   @override
   Future<List<Novel>> list() async {
@@ -94,22 +98,45 @@ class LibrarySearchRepository extends NovelRepository {
     String query, {
     BookSearchField field = BookSearchField.all,
   }) async {
+    await ChineseText.prepare();
+    if (source case final OfflineNovelRepository offline) {
+      await offline.prepareSearchIndex();
+    } else if (source case final LinovelibRepository linovelib) {
+      await linovelib.prepareSearchIndex();
+    }
     final pattern = BookSearch(query, field: field);
     final books = await list();
     final organization = pattern.terms.isEmpty ? null : state.organization;
+    final aliasResolver = aliasesForBook ?? _defaultAliasResolver(source);
     return books
         .where(
           (book) => pattern.matches(
             title: book.title,
             author: book.author,
             tags: book.genre,
+            summary: book.summary,
             id: '${book.id}',
+            extraTitles: aliasResolver(book.id),
+            extraIds: searchableBookIds(book.id),
+            scriptFold: ChineseText.traditionalVariant,
             classification: organization != null
                 ? organization.nameOf(organization.groupOf(book.id))
                 : '',
           ),
         )
         .toList();
+  }
+
+  static Iterable<String> Function(int id) _defaultAliasResolver(
+    NovelRepository source,
+  ) {
+    if (source case final OfflineNovelRepository offline) {
+      return offline.aliasesFor;
+    }
+    if (source case final LinovelibRepository linovelib) {
+      return linovelib.aliasesFor;
+    }
+    return (_) => const [];
   }
 
   @override

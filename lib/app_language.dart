@@ -106,6 +106,9 @@ abstract final class ChineseText {
     });
   }();
 
+  static String traditionalVariant(String source) =>
+      convert(source, const Locale('zh', 'TW'));
+
   static String convert(String source, Locale locale, {bool reader = false}) {
     final region = chineseLocale(locale).countryCode!;
     if (region == 'CN' || source.isEmpty || _lexicons.isEmpty) return source;

@@ -1,3 +1,16 @@
+import 'linovelib_ids.dart';
+
+/// Searchable ID variants (`book.id`, website ID, `LN-xxxxx`) for one novel.
+List<String> searchableBookIds(int bookId) {
+  final websiteId = LinovelibIds.websiteBook(bookId);
+  if (websiteId == null) return const [];
+  return [
+    '$websiteId',
+    'LN-$websiteId',
+    'LN-${websiteId.toString().padLeft(5, '0')}',
+  ];
+}
+
 /// A metadata query for the device's known books. Keywords are partial matches;
 /// spaces join terms with AND, while # limits a term to tags/classification.
 enum BookSearchField {
@@ -44,30 +57,53 @@ class BookSearch {
     String summary = '',
     String id = '',
     String classification = '',
+    Iterable<String> extraTitles = const [],
+    Iterable<String> extraIds = const [],
+    String Function(String)? scriptFold,
   }) {
     if (terms.isEmpty) return true;
-    final tagText = _normalize('$tags $classification');
-    final fields = switch (field) {
-      BookSearchField.title => [_normalize(title)],
-      BookSearchField.author => [_normalize(author)],
-      BookSearchField.tags => [tagText],
-      BookSearchField.id => [id],
-      BookSearchField.all => [
-        _normalize(title),
-        _normalize(author),
-        tagText,
-        _normalize(summary),
-        id,
+    String normalizeValue(String value) {
+      final folded = scriptFold != null ? scriptFold(value) : value;
+      return _normalize(folded);
+    }
+
+    final titleParts = [
+      title,
+      for (final alias in extraTitles)
+        if (alias.isNotEmpty && alias != title) alias,
+    ];
+    final tagText = normalizeValue('$tags $classification');
+    final idCandidates = <String>{
+      if (id.isNotEmpty) id.toLowerCase(),
+      if (id.isNotEmpty) _normalize(id),
+      for (final extra in extraIds) ...[
+        if (extra.isNotEmpty) extra.toLowerCase(),
+        if (extra.isNotEmpty) _normalize(extra),
       ],
     };
-    return terms.every(
-      (term) =>
-          term.text.isNotEmpty &&
-          (field == BookSearchField.id
-              ? id == term.text
-              : term.tag
-              ? tagText.contains(term.text)
-              : fields.any((field) => field.contains(term.text))),
-    );
+    final fields = switch (field) {
+      BookSearchField.title => [normalizeValue(titleParts.join(' '))],
+      BookSearchField.author => [normalizeValue(author)],
+      BookSearchField.tags => [tagText],
+      BookSearchField.id => const <String>[],
+      BookSearchField.all => [
+        normalizeValue(titleParts.join(' ')),
+        normalizeValue(author),
+        tagText,
+        normalizeValue(summary),
+      ],
+    };
+    return terms.every((term) {
+      final needle = scriptFold != null
+          ? _normalize(scriptFold(term.text))
+          : term.text;
+      if (needle.isEmpty) return false;
+      if (field == BookSearchField.id) {
+        return idCandidates.contains(needle);
+      }
+      if (term.tag) return tagText.contains(needle);
+      return idCandidates.contains(needle) ||
+          fields.any((candidate) => candidate.contains(needle));
+    });
   }
 }
