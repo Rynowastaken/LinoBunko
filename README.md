@@ -44,8 +44,12 @@ Cross-platform Flutter light novel reader for **Linovelib (`tw.linovelib.com`)**
   <img src="docs/images/tablet-shelf.png" width="48.5%" alt="平板 · 書架與書籍詳情分欄" />
 </p>
 
+### 平板直向版面（單頁文庫本 · 橫排／直排）
+
 <p align="center">
   <img src="docs/images/tablet-reader-portrait.png" width="38%" alt="平板直向 · 文庫本單頁橫排閱讀" />
+  &nbsp;
+  <img src="docs/images/tablet-reader-portrait-vertical.png" width="38%" alt="平板直向 · 文庫本單頁直排閱讀" />
 </p>
 
 ## 核心特色
