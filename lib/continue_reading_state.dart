@@ -220,8 +220,10 @@ class ContinueReadingState extends ChangeNotifier {
     LanRemoteProvenance? remote,
   ) {
     if (book.chapters.isNotEmpty) {
-      final chapter = state.chapterForNovel(book);
-      if (chapter >= 0 && chapter < book.chapters.length) {
+      final chapter = position != null
+          ? state.chapterForPosition(book, position)
+          : state.chapterForNovel(book);
+      if (chapter != null && chapter >= 0 && chapter < book.chapters.length) {
         final title = book.chapters[chapter].title.trim();
         return title.isNotEmpty ? title : '第 ${chapter + 1} 章';
       }

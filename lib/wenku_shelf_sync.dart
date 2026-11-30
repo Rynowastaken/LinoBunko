@@ -88,6 +88,7 @@ class WenkuShelfSync extends ChangeNotifier with WidgetsBindingObserver {
       syncedAt = null;
       _cloudObserved = null;
       _dirtyBookmarks.clear();
+      _lastPushedChapters.clear();
       _bookmarkDebounce?.cancel();
       _bookmarkDebounce = null;
       schedule();
@@ -253,12 +254,22 @@ class WenkuShelfSync extends ChangeNotifier with WidgetsBindingObserver {
       if (_disposed || session != account.sessionRevision) return;
       final baseline = {...local, ...result.localAdded}
         ..removeAll(result.localRemoved);
+      final preSyncBookmarks = previousBookmarks();
       final updatedBookmarks = await _mergeCloudBookmarks(
         uid,
         session,
-        previousBookmarks(),
+        preSyncBookmarks,
       );
       if (_disposed || session != account.sessionRevision) return;
+      // Preserve any bookmark flushed concurrently while exchangeShelf ran.
+      final latestBookmarks = previousBookmarks();
+      for (final entry in latestBookmarks.entries) {
+        if (preSyncBookmarks[entry.key] != entry.value &&
+            _lastPushedChapters[entry.key] == entry.value &&
+            updatedBookmarks[entry.key] == preSyncBookmarks[entry.key]) {
+          updatedBookmarks[entry.key] = entry.value;
+        }
+      }
       if (!await preferences.setString(
         key,
         jsonEncode({

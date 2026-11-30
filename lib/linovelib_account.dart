@@ -974,7 +974,12 @@ class LinovelibAccount extends WenkuAccount {
           : container.querySelectorAll('a[href]');
       int? siteId;
       int? fallbackBidId;
-      var title = '';
+      var title = container.localName == 'a'
+          ? ''
+          : normalizeText(
+              container.querySelector('.book-title, h4, h3, .title')?.text ??
+                  '',
+            ).replaceAll('\n', ' ').trim();
       var latestChapter = '';
       var latestChapterId = 0;
       var bookmarkChapter = '';
@@ -1018,29 +1023,19 @@ class LinovelibAccount extends WenkuAccount {
               siteChapId > 0 &&
               siteChapId <= LinovelibIds.maxWebsiteId) {
             bookmarkChapterId = LinovelibIds.chapter(siteChapId);
-            final cleaned = text
-                .replaceFirst(
-                  RegExp(r'^(?:書簽|書籤|书签)[：:\s]*'),
-                  '',
-                )
-                .trim();
+            final cleaned = _cleanBookcaseChapterText(text);
             if (cleaned.isNotEmpty) bookmarkChapter = cleaned;
           } else if (chapMatch != null) {
             latestChapterId = siteChapId;
-            if (text.isNotEmpty) latestChapter = text;
+            final cleaned = _cleanBookcaseChapterText(text);
+            if (cleaned.isNotEmpty) latestChapter = cleaned;
           }
         }
         if (chapMatch == null &&
             cidMatch == null &&
             (bookMatch != null || href.contains('aid='))) {
-          final linkText = normalizeText(a.text);
-          if (title.isEmpty &&
-              linkText.isNotEmpty &&
-              linkText != '閱讀' &&
-              linkText != '阅读' &&
-              linkText != '移除' &&
-              linkText != '刪除' &&
-              linkText != '删除') {
+          final linkText = normalizeText(a.text).replaceAll('\n', ' ').trim();
+          if (title.isEmpty && _isBookcaseTitleCandidate(linkText)) {
             title = linkText;
           }
         }
@@ -1140,6 +1135,49 @@ class LinovelibAccount extends WenkuAccount {
         text.contains('讀至') ||
         text.contains('读至') ||
         text.contains('上次');
+  }
+
+  static bool _isBookcaseTitleCandidate(String text) {
+    if (text.isEmpty) return false;
+    const ignored = <String>{
+      '閱讀',
+      '阅读',
+      '立即閱讀',
+      '立即阅读',
+      '繼續閱讀',
+      '继续阅读',
+      '移除',
+      '刪除',
+      '删除',
+      '完結',
+      '完结',
+      '連載',
+      '連載中',
+      '连载',
+      '连载中',
+    };
+    return !ignored.contains(text);
+  }
+
+  static String _cleanBookcaseChapterText(String raw) {
+    final dateOnly = RegExp(
+      r'^(?:\d{1,2}月\d{1,2}日(?:\d{2,4})?|\d{4}年\d{1,2}月\d{1,2}日|\d{2,4}[-/]\d{1,2}[-/]\d{1,2})(?:\s+\d{1,2}:\d{2}(?::\d{2})?)?$',
+    );
+    final labelPrefix = RegExp(
+      r'^(?:書簽|書籤|书签|已讀[至到]?|已读[至到]?|讀至|读至|上次(?:看|讀|读)[至到]?|最新章節|最新章节|最新|更新)[：:\s]*',
+    );
+    final inlineDatePrefix = RegExp(
+      r'^(?:\d{1,2}月\d{1,2}日(?:\d{2,4})?|\d{4}年\d{1,2}月\d{1,2}日|\d{2,4}[-/]\d{1,2}[-/]\d{1,2})\s+',
+    );
+    final parts = <String>[];
+    for (final line in raw.split('\n')) {
+      var trimmed = line.replaceFirst(labelPrefix, '').trim();
+      if (trimmed.isEmpty || dateOnly.hasMatch(trimmed)) continue;
+      trimmed = trimmed.replaceFirst(inlineDatePrefix, '').trim();
+      if (trimmed.isEmpty || dateOnly.hasMatch(trimmed)) continue;
+      parts.add(trimmed);
+    }
+    return parts.join(' ').replaceAll(RegExp(r'\s+'), ' ').trim();
   }
 
   WenkuReviewPage _parseReviewsPage(Document doc, int currentPage) {
