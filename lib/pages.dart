@@ -42,6 +42,7 @@ import 'book_source_badge.dart';
 import 'book_search.dart';
 import 'blocked_tags_controls.dart';
 import 'catalog.dart';
+import 'continue_reading_card.dart';
 import 'glass_dock.dart';
 import 'home_navigation.dart';
 import 'library_state.dart';
@@ -1238,6 +1239,14 @@ class DiscoverPage extends StatelessWidget {
                           ),
                         ),
                       ],
+                      ContinueReadingCard(
+                        state: state,
+                        repository: repository,
+                        margin: EdgeInsets.only(
+                          top: featuredCount > 0 ? 16 : 0,
+                          bottom: featuredCount == 0 ? 16 : 0,
+                        ),
+                      ),
                       if (featuredCount > 0 && books.length > rowOffset) ...[
                         const SizedBox(height: 28),
                         sectionHeader(context, '更多书籍', ''),
@@ -2463,7 +2472,19 @@ class _ShelfPageState extends State<ShelfPage>
                                   target: BookCollectionViewTarget.shelf,
                                 ),
                               )
-                            : _lowerShelfToolbar(saved.length),
+                            : Column(
+                                crossAxisAlignment: CrossAxisAlignment.stretch,
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  ContinueReadingCard(
+                                    state: state,
+                                    repository: widget.repository,
+                                    fromCache: _cacheOnly,
+                                    margin: const EdgeInsets.only(bottom: 18),
+                                  ),
+                                  _lowerShelfToolbar(saved.length),
+                                ],
+                              ),
                       );
                     }
                     if (saved.isEmpty && index == 1 + previewRows) {
@@ -2522,14 +2543,26 @@ class _ShelfPageState extends State<ShelfPage>
                     if (previewRows > 0 && index == 1) {
                       return Padding(
                         padding: const EdgeInsets.only(bottom: 24),
-                        child: showPreview
-                            ? _preview(featured.take(featuredCount).toList())
-                            : AppText(
-                                featured.isEmpty
-                                    ? '立体书架暂无符合条件的书籍'
-                                    : '当前范围共 ${featured.length} 本，达到 ${state.shelfPreferences.minimumBooks} 本时显示立体书架。',
-                                style: const TextStyle(fontSize: 13),
-                              ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            showPreview
+                                ? _preview(featured.take(featuredCount).toList())
+                                : AppText(
+                                    featured.isEmpty
+                                        ? '立体书架暂无符合条件的书籍'
+                                        : '当前范围共 ${featured.length} 本，达到 ${state.shelfPreferences.minimumBooks} 本时显示立体书架。',
+                                    style: const TextStyle(fontSize: 13),
+                                  ),
+                            ContinueReadingCard(
+                              state: state,
+                              repository: widget.repository,
+                              fromCache: _cacheOnly,
+                              margin: const EdgeInsets.only(top: 16),
+                            ),
+                          ],
+                        ),
                       );
                     }
                     if (previewRows > 0 && index == 2) {
