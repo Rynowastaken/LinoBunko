@@ -464,6 +464,7 @@ lib/cloud_book_sync_panel.dart
 lib/cloud_library_page.dart
 lib/cloud_s3.dart
 lib/cloud_sources.dart
+lib/continue_reading_state.dart
 lib/control_material_scope.dart
 lib/cover_arrival.dart
 lib/cover_images.dart
