@@ -8,13 +8,18 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'catalog.dart';
+import 'continue_reading_state.dart';
 import 'library_state.dart';
 import 'local_books.dart';
 import 'lan_discovery.dart';
 import 'lan_pairing.dart';
 import 'lan_transfer_cipher.dart';
 import 'library_incremental_sync.dart';
+import 'offline_cache.dart';
+import 'offline_repository.dart';
 import 'online_book_handoff.dart';
+export 'continue_reading_state.dart'
+    show ContinueReadingState, ContinueReadingTarget, LanSyncNotice;
 export 'lan_discovery.dart' show LanDiscovery, LanNearbyDevice;
 
 part 'lan_book_handoff.dart';
@@ -257,7 +262,16 @@ class LanReadingSync extends ChangeNotifier with WidgetsBindingObserver {
     this.address,
     this.pairings = const LanPairingStore(),
     LanDiscovery? discovery,
-  }) : discovery = discovery ?? LanDiscovery();
+  }) : discovery = discovery ?? LanDiscovery() {
+    final repo = repository;
+    continueState = ContinueReadingState(
+      state: state,
+      preferences: preferences,
+      books: books,
+      cache: repo is OfflineNovelRepository ? repo.cache : null,
+    )..addListener(_notify);
+    _snapshotObservedPositions();
+  }
   final LibraryState state;
   final SharedPreferences preferences;
   final LocalBookStore? books;
@@ -268,9 +282,70 @@ class LanReadingSync extends ChangeNotifier with WidgetsBindingObserver {
   final InternetAddress? address;
   final LanPairingStore pairings;
   final LanDiscovery discovery;
+  late final ContinueReadingState continueState;
+  LanSyncNotice? get syncNotice => continueState.liveNotice;
+  void dismissSyncNotice() => continueState.dismissLiveNotice();
+
   LibraryIncrementalSync? librarySync;
   Timer? _libraryDebounce;
+  Timer? _historyDebounce;
+  bool _mergingHistory = false;
+  final _observedPositions =
+      <int, ({int updatedAt, int chapter, double fraction, double offset})>{};
+  int _localProgressRevision = 0;
+  int _ackedProgressRevision = 0;
+  Future<void>? _syncing;
+  Future<void>? _pausing;
+  int _debugReceivedSyncCount = 0;
+  @visibleForTesting
+  int get debugReceivedSyncCount => _debugReceivedSyncCount;
   final _libraryVersions = <String, Object?>{};
+
+  void _snapshotObservedPositions() {
+    _observedPositions.clear();
+    for (final entry in state.readingPositions.entries) {
+      _recordObservedPosition(entry.key, entry.value);
+    }
+  }
+
+  void _recordObservedPosition(int id, ReadingPosition pos) {
+    _observedPositions[id] = (
+      updatedAt: pos.updatedAt,
+      chapter: pos.chapter,
+      fraction: pos.fraction,
+      offset: pos.offset,
+    );
+  }
+
+  void _historyChanged() {
+    if (_closed || _mergingHistory) return;
+    var changed = false;
+    for (final entry in state.readingPositions.entries) {
+      final id = entry.key;
+      if (id <= 0) continue;
+      final pos = entry.value;
+      final previous = _observedPositions[id];
+      final advanced =
+          previous == null ||
+          pos.updatedAt > previous.updatedAt ||
+          (pos.updatedAt == previous.updatedAt &&
+              (pos.chapter != previous.chapter ||
+                  pos.fraction != previous.fraction ||
+                  pos.offset != previous.offset));
+      if (!advanced) continue;
+      _recordObservedPosition(id, pos);
+      changed = true;
+      unawaited(continueState.clearRemoteForLocalRead(id, pos.updatedAt));
+    }
+    if (!changed || !_foreground || !enabled || _server == null) return;
+    _localProgressRevision++;
+    _historyDebounce?.cancel();
+    _historyDebounce = Timer(const Duration(milliseconds: 1200), () {
+      _historyDebounce = null;
+      unawaited(sync());
+    });
+  }
+
   void _libraryChanged() {
     if (_closed || !_foreground || !enabled || _server == null) return;
     _libraryDebounce?.cancel();
@@ -353,6 +428,7 @@ class LanReadingSync extends ChangeNotifier with WidgetsBindingObserver {
       WidgetsBinding.instance.addObserver(this);
       state.bookmarkChanges.addListener(_libraryChanged);
       state.organization.addListener(_libraryChanged);
+      state.historyChanges.addListener(_historyChanged);
       _observing = true;
     }
   }
@@ -459,11 +535,15 @@ class LanReadingSync extends ChangeNotifier with WidgetsBindingObserver {
 
   Future<void> stop() async {
     _epoch++;
+    _syncing = null;
+    _busy = false;
     handoff.stop();
     _poll?.cancel();
     _poll = null;
     _libraryDebounce?.cancel();
     _libraryDebounce = null;
+    _historyDebounce?.cancel();
+    _historyDebounce = null;
     _client?.close(force: true);
     _client = null;
     final server = _server;
@@ -486,25 +566,134 @@ class LanReadingSync extends ChangeNotifier with WidgetsBindingObserver {
     _notify();
   }
 
+  bool get _hasDirtyLocalProgress =>
+      _localProgressRevision > _ackedProgressRevision;
+
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (_closed) return;
     if (state == AppLifecycleState.resumed) {
       _foreground = true;
-      unawaited(start());
-    } else if (state == AppLifecycleState.paused ||
-        state == AppLifecycleState.detached) {
+      if (_server != null && _hasDirtyLocalProgress) {
+        unawaited(sync());
+      } else {
+        unawaited(start());
+      }
+    } else if (state == AppLifecycleState.paused) {
       _foreground = false;
+      _historyDebounce?.cancel();
+      _historyDebounce = null;
+      if (_hasDirtyLocalProgress && peers.isNotEmpty && _client != null) {
+        _pausing ??= _flushBeforePause().whenComplete(() {
+          _pausing = null;
+        });
+        unawaited(_pausing);
+      } else {
+        unawaited(stop());
+      }
+    } else if (state == AppLifecycleState.detached) {
+      _foreground = false;
+      _historyDebounce?.cancel();
+      _historyDebounce = null;
       unawaited(stop());
     }
   }
 
+  Future<void> _flushBeforePause() async {
+    final epoch = _epoch;
+    try {
+      await Future.any<void>([
+        _drainDirtySync(epoch),
+        Future<void>.delayed(const Duration(milliseconds: 1500)),
+      ]);
+    } catch (_) {
+      // Bounded pre-pause flush must never leak uncaught errors.
+    } finally {
+      if (!_closed && !_foreground && epoch == _epoch) {
+        await stop();
+      }
+    }
+  }
+
+  Future<void> _drainDirtySync(int epoch) async {
+    while (!_closed &&
+        !_foreground &&
+        epoch == _epoch &&
+        _hasDirtyLocalProgress &&
+        peers.isNotEmpty &&
+        _client != null) {
+      if (_syncing case final pending?) {
+        await pending;
+        continue;
+      }
+      final targetRevision = _localProgressRevision;
+      await sync();
+      if (_localProgressRevision == targetRevision) break;
+    }
+  }
+
+  static const int _maxBooksMetaEntries = 20;
+  static const int _maxBookTitleLength = 512;
+  static const int _maxBookAuthorLength = 256;
+  static const int _maxChapterTitleLength = 512;
+  static const int _maxCoverUrlLength = 2048;
+
+  static String _safePrefix(String value, int maxLength) {
+    if (value.length <= maxLength) return value;
+    var end = maxLength;
+    final code = value.codeUnitAt(end - 1);
+    if (code >= 0xD800 && code <= 0xDBFF) end--;
+    return value.substring(0, end);
+  }
+
+  static String? _validHttpCoverUrl(Object? raw) {
+    if (raw is! String) return null;
+    final trimmed = raw.trim();
+    if (trimmed.isEmpty || trimmed.length > _maxCoverUrlLength) return null;
+    final uri = Uri.tryParse(trimmed);
+    if (uri == null ||
+        (uri.scheme != 'http' && uri.scheme != 'https') ||
+        uri.host.isEmpty) {
+      return null;
+    }
+    return trimmed;
+  }
+
+  static String _resolvePeerName(Object? incomingName, {String? fallback}) {
+    if (incomingName is String) {
+      final trimmed = incomingName.trim();
+      if (trimmed.isNotEmpty && trimmed.length <= 64) return trimmed;
+    }
+    final fallbackTrimmed = fallback?.trim();
+    if (fallbackTrimmed != null &&
+        fallbackTrimmed.isNotEmpty &&
+        fallbackTrimmed.length <= 64) {
+      return fallbackTrimmed;
+    }
+    return '另一台设备';
+  }
+
+  OfflineCacheStore? get _cache {
+    final repo = repository;
+    return repo is OfflineNovelRepository ? repo.cache : null;
+  }
+
   String? _identity(int id) =>
       isLocalBook(id) ? books?.readingIdentity(id) : 'wenku8:$id';
-  Novel? _book(int id) => books?.book(id) ?? state.cachedNovel(id);
+
+  Novel? _book(int id) {
+    final local = books?.book(id);
+    if (local != null) return local;
+    final cached = state.cachedNovel(id);
+    if (cached != null && cached.chapters.isNotEmpty) return cached;
+    return _cache?.book(id)?.novel ?? cached;
+  }
+
   Map<String, dynamic> _records() => {
     for (final e in state.readingPositions.entries)
       ?_identity(e.key): e.value.toJson(),
   };
+
   Map<String, Novel> _knownBooks() => {
     for (final id in {
       ...state.readingPositions.keys,
@@ -513,24 +702,207 @@ class LanReadingSync extends ChangeNotifier with WidgetsBindingObserver {
     })
       ?_identity(id): ?_book(id),
   };
-  Future<int> _merge(Object? raw) async {
+
+  Map<String, Map<String, Object?>> _booksMetaPayload({
+    Iterable<String>? keys,
+  }) {
+    final filter = keys?.toSet();
+    final entries =
+        state.readingPositions.entries
+            .where((e) => e.key > 0 && !isLocalBook(e.key))
+            .toList()
+          ..sort((a, b) => b.value.updatedAt.compareTo(a.value.updatedAt));
+    final result = <String, Map<String, Object?>>{};
+    for (final entry in entries) {
+      if (result.length >= _maxBooksMetaEntries) break;
+      final id = entry.key;
+      final identity = _identity(id);
+      if (identity == null) continue;
+      if (filter != null && !filter.contains(identity)) continue;
+      final book = _book(id);
+      if (book == null) continue;
+      final title = book.title.trim();
+      if (title.isEmpty || title.length > _maxBookTitleLength) continue;
+      final author = _safePrefix(book.author.trim(), _maxBookAuthorLength);
+      final cover = _validHttpCoverUrl(book.coverUrl);
+      final chapterCount =
+          (book.chapters.isNotEmpty ? book.chapters.length : book.chapterCount)
+              .clamp(0, 100000);
+      final chapterIndex = state.chapterForPosition(book, entry.value);
+      var chapterTitle = '';
+      if (chapterIndex != null &&
+          chapterIndex >= 0 &&
+          chapterIndex < book.chapters.length) {
+        chapterTitle = book.chapters[chapterIndex].title.trim();
+      } else if (entry.value.chapter >= 0 &&
+          entry.value.chapter < book.chapters.length) {
+        chapterTitle = book.chapters[entry.value.chapter].title.trim();
+      }
+      chapterTitle = _safePrefix(chapterTitle, _maxChapterTitleLength);
+      result[identity] = {
+        'id': id,
+        'title': title,
+        'author': author,
+        'cover': ?cover,
+        'colors': [
+          for (final color in book.colors.take(8)) color.toARGB32(),
+        ],
+        'chapterCount': chapterCount,
+        if (chapterTitle.isNotEmpty) 'chapterTitle': chapterTitle,
+      };
+    }
+    return result;
+  }
+
+  @visibleForTesting
+  static Map<String, ({Novel novel, String chapterTitle})> decodeOnlineBooksMeta(
+    Object? raw,
+  ) {
+    if (raw is! Map) return const {};
+    final result = <String, ({Novel novel, String chapterTitle})>{};
+    for (final entry in raw.entries) {
+      if (result.length >= 64) break;
+      final key = entry.key;
+      final value = entry.value;
+      if (key is! String || value is! Map) continue;
+      final id = value['id'];
+      if (id is! int || id <= 0 || isLocalBook(id)) continue;
+      if (key != 'wenku8:$id') continue;
+      final rawTitle = value['title'];
+      if (rawTitle is! String || rawTitle.length > _maxBookTitleLength) {
+        continue;
+      }
+      final title = rawTitle.trim();
+      if (title.isEmpty) continue;
+      final rawAuthor = value['author'];
+      if (rawAuthor != null &&
+          (rawAuthor is! String || rawAuthor.length > _maxBookAuthorLength)) {
+        continue;
+      }
+      final rawChapterCount = value['chapterCount'];
+      if (rawChapterCount != null && rawChapterCount is! int) continue;
+      final chapterCount = rawChapterCount is int
+          ? rawChapterCount.clamp(0, 100000)
+          : 0;
+      final rawChapterTitle = value['chapterTitle'];
+      if (rawChapterTitle != null &&
+          (rawChapterTitle is! String ||
+              rawChapterTitle.length > _maxChapterTitleLength)) {
+        continue;
+      }
+      final chapterTitle = rawChapterTitle is String
+          ? rawChapterTitle.trim()
+          : '';
+      final rawCover = value['cover'];
+      if (rawCover != null && rawCover is! String) continue;
+      final cover = _validHttpCoverUrl(rawCover);
+      final rawColors = value['colors'];
+      final colors =
+          rawColors is List &&
+              rawColors.length >= 2 &&
+              rawColors.length <= 8 &&
+              rawColors.every(
+                (c) => c is int && c >= 0 && c <= 0xffffffff,
+              )
+          ? [for (final c in rawColors) Color(c as int)]
+          : const [Color(0xFF202020), Color(0xFF333333)];
+      result[key] = (
+        novel: Novel(
+          id: id,
+          title: title,
+          author: rawAuthor is String ? rawAuthor.trim() : '',
+          genre: '',
+          summary: '',
+          colors: colors,
+          coverUrl: cover,
+          chapterCount: chapterCount,
+        ),
+        chapterTitle: chapterTitle,
+      );
+    }
+    return result;
+  }
+
+  Future<int> _merge(
+    Object? raw, {
+    Object? rawMeta,
+    required String peerName,
+    int? epoch,
+  }) async {
     if (raw is! Map || raw.length > 10000) {
       throw const FormatException('同步记录数量有误');
     }
     final known = _knownBooks();
+    final decodedMeta = decodeOnlineBooksMeta(rawMeta);
     final updates = <Novel, ReadingPosition>{};
+    final chapterTitles = <int, String>{};
+    final newSnapshots = <int, Novel>{};
+    final now = DateTime.now().millisecondsSinceEpoch;
     for (final e in raw.entries) {
-      final book = known[e.key];
-      if (book == null || e.value is! Map) continue;
+      if (e.key is! String || e.value is! Map) continue;
+      final key = e.key as String;
+      final meta = decodedMeta[key];
+      var book = known[key];
+      if (book == null && key.startsWith('wenku8:')) {
+        final onlineId = int.tryParse(key.substring('wenku8:'.length));
+        if (onlineId != null && onlineId > 0 && !isLocalBook(onlineId)) {
+          book = _book(onlineId);
+        }
+      }
+      if (book == null && meta != null) {
+        book = meta.novel;
+        newSnapshots[book.id] = book;
+      } else if (book != null &&
+          meta != null &&
+          !isLocalBook(book.id) &&
+          book.chapters.isEmpty &&
+          meta.novel.chapterCount > book.chapterCount) {
+        book = meta.novel;
+        newSnapshots[book.id] = book;
+      }
+      if (book == null) continue;
       final position = ReadingPosition.fromJson(
-        Map<String, dynamic>.from(e.value),
+        Map<String, dynamic>.from(e.value as Map),
       );
-      if (position.updatedAt > DateTime.now().millisecondsSinceEpoch + 300000) {
+      if (position.updatedAt < 0 || position.updatedAt > now + 300000) {
         continue;
       }
       updates[book] = position;
+      if (meta != null && meta.chapterTitle.isNotEmpty) {
+        chapterTitles[book.id] = meta.chapterTitle;
+      }
     }
-    return state.mergeLanPositions(updates);
+    if (updates.isEmpty) return 0;
+    if (_closed || (epoch != null && epoch != _epoch)) return 0;
+    _mergingHistory = true;
+    late final LanMergeReport report;
+    try {
+      report = await state.mergeLanPositionsDetailed(updates);
+      for (final entry in report.merged) {
+        _recordObservedPosition(entry.book.id, entry.position);
+      }
+    } finally {
+      _mergingHistory = false;
+    }
+    if (_closed || (epoch != null && epoch != _epoch)) {
+      return report.merged.length;
+    }
+    for (final entry in report.merged) {
+      if (newSnapshots.containsKey(entry.book.id)) {
+        await state.rememberNovel(entry.book);
+      }
+    }
+    if (!_closed &&
+        (epoch == null || epoch == _epoch) &&
+        (report.merged.isNotEmpty || report.activeReaders.isNotEmpty)) {
+      await continueState.recordRemoteUpdates(
+        merged: report.merged,
+        activeReaders: report.activeReaders,
+        peerName: peerName,
+        chapterTitles: chapterTitles,
+      );
+    }
+    return report.merged.length;
   }
 
   Future<String> _read(
@@ -956,15 +1328,16 @@ class LanReadingSync extends ChangeNotifier with WidgetsBindingObserver {
       }
       final sender = request.headers.value('X-Wenku-Peer');
       LanSyncCipher? cipher = _cipher;
+      LanPeer? senderPeer;
       if (sender != null) {
-        final peer = peers.where((p) => p.deviceId == sender).firstOrNull;
-        if (peer == null) {
+        senderPeer = peers.where((p) => p.deviceId == sender).firstOrNull;
+        if (senderPeer == null) {
           request.response.statusCode = 403;
           return;
         }
         cipher = _incomingCiphers[sender];
-        if (cipher?.encodedKey != peer.key) {
-          cipher = LanSyncCipher(peer.key);
+        if (cipher?.encodedKey != senderPeer.key) {
+          cipher = LanSyncCipher(senderPeer.key);
           _incomingCiphers[sender] = cipher;
         }
       }
@@ -982,29 +1355,46 @@ class LanReadingSync extends ChangeNotifier with WidgetsBindingObserver {
       }
       final incoming = await cipher.open(await _read(request), 'request');
       if (_closed || epoch != _epoch) return;
-      await _merge(incoming['records']);
+      _debugReceivedSyncCount++;
+      final peerName = _resolvePeerName(
+        incoming['deviceName'],
+        fallback: senderPeer?.name,
+      );
+      await _merge(
+        incoming['records'],
+        rawMeta: incoming['booksMeta'],
+        peerName: peerName,
+        epoch: epoch,
+      );
+      if (_closed || epoch != _epoch) return;
       await librarySync?.receive(incoming['library']);
+      if (_closed || epoch != _epoch) return;
       final versions = incoming['versions'] is Map
           ? incoming['versions'] as Map
           : const {};
-      final records = _records()
+      final allRecords = _records();
+      final records = {...allRecords}
         ..removeWhere(
           (key, value) =>
               versions[key] is int && versions[key] >= value['updatedAt'],
         );
+      final booksMeta = _booksMetaPayload(keys: records.keys);
       final response = await cipher.seal({
         'at': DateTime.now().millisecondsSinceEpoch,
         'replyTo': incoming['id'],
+        'deviceName': deviceName,
         'records': records,
+        if (booksMeta.isNotEmpty) 'booksMeta': booksMeta,
         'known': _knownBooks().keys.toList(),
         'versions': {
-          for (final e in _records().entries) e.key: e.value['updatedAt'],
+          for (final e in allRecords.entries) e.key: e.value['updatedAt'],
         },
         if (incoming['library'] is Map)
           'library': await librarySync!.packet(
             (incoming['library'] as Map)['versions'],
           ),
       }, 'response');
+      if (_closed || epoch != _epoch) return;
       request.response.headers.contentType = ContentType.json;
       request.response.headers.set('Cache-Control', 'no-store');
       request.response.write(response);
@@ -1025,11 +1415,21 @@ class LanReadingSync extends ChangeNotifier with WidgetsBindingObserver {
 
   final _sent = <String, Map<String, int>>{};
   final _peerKnown = <String, Set<String>>{};
-  Future<void> sync() async {
+  Future<void> sync() {
+    if (_syncing case final pending?) return pending;
     final client = _client;
-    if (_closed || _busy || client == null) return;
+    if (_closed || _busy || client == null) return Future.value();
+    final task = _runSync(client);
+    _syncing = task;
+    return task.whenComplete(() {
+      if (identical(_syncing, task)) _syncing = null;
+    });
+  }
+
+  Future<void> _runSync(HttpClient client) async {
     _busy = true;
     final epoch = _epoch;
+    final syncRevision = _localProgressRevision;
     try {
       var failed = 0;
       for (final peer in peers) {
@@ -1044,12 +1444,26 @@ class LanReadingSync extends ChangeNotifier with WidgetsBindingObserver {
           final delta = {...records}
             ..removeWhere((key, value) => previous[key] == value['updatedAt']);
           if (_peerKnown[peer.addressKey] case final known?) {
-            delta.removeWhere((key, _) => !known.contains(key));
+            delta.removeWhere(
+              (key, _) => !key.startsWith('wenku8:') && !known.contains(key),
+            );
           }
+          final booksMeta = _booksMetaPayload(keys: delta.keys);
           final cipher = LanSyncCipher(peer.key), id = _newLanKey();
-          final library = await librarySync!.packet(
+          final library = await librarySync?.packet(
             _libraryVersions[peer.addressKey],
           );
+          if (_closed || epoch != _epoch) return;
+          final sealed = await cipher.seal({
+            'at': DateTime.now().millisecondsSinceEpoch,
+            'id': id,
+            'deviceName': deviceName,
+            'records': delta,
+            if (booksMeta.isNotEmpty) 'booksMeta': booksMeta,
+            'versions': versions,
+            'library': ?library,
+          }, 'request');
+          if (_closed || epoch != _epoch) return;
           final request = await client.postUrl(
             Uri(
               scheme: 'http',
@@ -1058,37 +1472,51 @@ class LanReadingSync extends ChangeNotifier with WidgetsBindingObserver {
               path: '/sync',
             ),
           );
+          request.done.ignore();
+          if (_closed || epoch != _epoch) {
+            request.abort();
+            return;
+          }
           request.followRedirects = false;
           if (peer.deviceId != null) {
             request.headers.set('X-Wenku-Peer', deviceId!);
           }
           request.headers.contentType = ContentType.json;
-          request.write(
-            await cipher.seal({
-              'at': DateTime.now().millisecondsSinceEpoch,
-              'id': id,
-              'records': delta,
-              'versions': versions,
-              'library': library,
-            }, 'request'),
-          );
+          request.write(sealed);
           final response = await request.close().timeout(
             const Duration(seconds: 10),
           );
+          if (_closed || epoch != _epoch) {
+            await response.drain<void>().catchError((Object _) {});
+            return;
+          }
           if (response.statusCode != 200) {
+            await response.drain<void>().catchError((Object _) {});
             throw const FormatException('设备未接受配对');
           }
           final incoming = await cipher.open(await _read(response), 'response');
           if (_closed || epoch != _epoch) return;
           if (incoming['replyTo'] != id) throw const FormatException('同步回复不匹配');
-          await _merge(incoming['records']);
+          final peerName = _resolvePeerName(
+            incoming['deviceName'],
+            fallback: peer.name,
+          );
+          await _merge(
+            incoming['records'],
+            rawMeta: incoming['booksMeta'],
+            peerName: peerName,
+            epoch: epoch,
+          );
+          if (_closed || epoch != _epoch) return;
           await librarySync?.receive(incoming['library']);
+          if (_closed || epoch != _epoch) return;
           if (incoming['library'] case final Map libraryReply) {
             _libraryVersions[peer.addressKey] = libraryReply['versions'];
             // Finish bounded pages (including the byte-size limit), then send
             // one empty acknowledgment. Steady-state polling stays unchanged.
-            if ((libraryReply['records'] as Map).isNotEmpty ||
-                (library['records'] as Map).isNotEmpty) {
+            if (library != null &&
+                ((libraryReply['records'] as Map).isNotEmpty ||
+                    (library['records'] as Map).isNotEmpty)) {
               _libraryChanged();
             }
           }
@@ -1110,6 +1538,10 @@ class LanReadingSync extends ChangeNotifier with WidgetsBindingObserver {
           failed++;
         }
       }
+      if (_closed || epoch != _epoch) return;
+      if (failed == 0 && syncRevision > _ackedProgressRevision) {
+        _ackedProgressRevision = syncRevision;
+      }
       error = failed == 0
           ? null
           : '$failed 台设备暂未连接；其他设备仍正常同步，请确认双方同一 Wi-Fi 且 App 位于前台';
@@ -1118,8 +1550,10 @@ class LanReadingSync extends ChangeNotifier with WidgetsBindingObserver {
         error = '暂未连上已配对设备，请确认双方在同一 Wi-Fi 且 App 位于前台';
       }
     } finally {
-      _busy = false;
-      _notify();
+      if (epoch == _epoch) {
+        _busy = false;
+        if (!_closed) _notify();
+      }
     }
   }
 
@@ -1155,6 +1589,9 @@ class LanReadingSync extends ChangeNotifier with WidgetsBindingObserver {
     if (_observing) WidgetsBinding.instance.removeObserver(this);
     state.bookmarkChanges.removeListener(_libraryChanged);
     state.organization.removeListener(_libraryChanged);
+    state.historyChanges.removeListener(_historyChanged);
+    continueState.removeListener(_notify);
+    continueState.dispose();
     librarySync?.removeListener(_notify);
     librarySync?.dispose();
     unawaited(stop());
