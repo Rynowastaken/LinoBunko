@@ -1068,7 +1068,7 @@ class _ReaderToolsState extends State<ReaderTools>
     final summaries = <String, String>{
       'font': '${_fontSize.round()} pt · ${p.textWeight.label}',
       'paragraph': '${_lineHeight.toStringAsFixed(2)} 倍行距',
-      'page': '页边距 · 状态栏 · 阅读信息',
+      'page': '页边距 · ${_readerPreferences.illustrationMode.label} · 阅读信息',
       'theme': p.paper.label,
       'turn': p.mode.label,
       'screen': p.hideSystemStatus ? '隐藏状态栏' : '显示状态栏',
@@ -1468,6 +1468,19 @@ class _ReaderToolsState extends State<ReaderTools>
           ],
         ),
         const ValueKey('reader-margin-slider'),
+      ),
+    if (category == 'page')
+      _adjustment(
+        ReaderChoicePicker<ReaderIllustrationMode>(
+          name: 'reader-illustration-mode',
+          label: '插图',
+          value: _readerPreferences.illustrationMode,
+          options: {
+            for (final mode in ReaderIllustrationMode.values) mode: mode.label,
+          },
+          onChanged: (mode) =>
+              _preferences(_readerPreferences.copyWith(illustrationMode: mode)),
+        ),
       ),
     if (category == 'paragraph')
       _adjustment(

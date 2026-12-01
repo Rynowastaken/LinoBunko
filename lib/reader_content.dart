@@ -7,6 +7,7 @@ import 'app_language.dart';
 import 'reader_rich_content.dart';
 import 'reader_coordinate_map.dart';
 import 'reader_languages.dart';
+import 'reader_preferences.dart';
 
 ReaderRichBody _splitParagraphs(String source) => ReaderRichBody.decode(source);
 
@@ -21,6 +22,7 @@ class ReaderContent {
     this.revision = '',
     this.coordinateMap,
     this.languageFilter = '',
+    this.illustrationFilter = '',
   });
   final List<String> paragraphs;
   final List<int>? readingOrder;
@@ -31,6 +33,7 @@ class ReaderContent {
   final String revision;
   final ReaderCoordinateMap? coordinateMap;
   final String languageFilter;
+  final String illustrationFilter;
   Set<String> get languages => {
     for (final f in formats.values)
       if (f.language.isNotEmpty) f.language,
@@ -46,9 +49,12 @@ class ReaderContent {
         ))
         ? 'publisher-spacing-v1|$base'
         : base;
-    return languageFilter.isEmpty
+    final withLanguage = languageFilter.isEmpty
         ? layout
         : '$layout|languages=$languageFilter';
+    return illustrationFilter.isEmpty
+        ? withLanguage
+        : '$withLanguage|images=$illustrationFilter';
   }
 
   ReaderContent withHiddenLanguages(
@@ -72,6 +78,30 @@ class ReaderContent {
       revision: revision,
       coordinateMap: coordinateMap,
       languageFilter: names.join(','),
+      illustrationFilter: illustrationFilter,
+    );
+  }
+
+  ReaderContent withIllustrationMode(ReaderIllustrationMode mode) {
+    if (mode == ReaderIllustrationMode.showAll) return this;
+    bool hidden(String paragraph) => mode == ReaderIllustrationMode.hideSpoilers
+        ? readerIllustrationIsSpoiler(paragraph)
+        : readerIllustrationUrl(paragraph) != null ||
+              paragraph.trim() == '[插图]';
+    if (!order.any((index) => hidden(paragraphs[index]))) return this;
+    return ReaderContent(
+      paragraphs,
+      readingOrder: List.unmodifiable(
+        order.where((index) => !hidden(paragraphs[index])),
+      ),
+      inlineOwners: inlineOwners,
+      placementIds: placementIds,
+      formats: formats,
+      notes: notes,
+      revision: revision,
+      coordinateMap: coordinateMap,
+      languageFilter: languageFilter,
+      illustrationFilter: mode.name,
     );
   }
 
@@ -98,6 +128,7 @@ class ReaderContent {
       revision: revision,
       coordinateMap: coordinateMap,
       languageFilter: languageFilter,
+      illustrationFilter: illustrationFilter,
     );
   }
 
@@ -141,8 +172,23 @@ class ReaderContent {
       revision: revision,
       coordinateMap: coordinateMap,
       languageFilter: languageFilter,
+      illustrationFilter: illustrationFilter,
     );
   }
+}
+
+const _spoilerImageSuffix = 'spoiler';
+
+bool readerIllustrationIsSpoiler(String paragraph) {
+  const marker = '<!--image-->';
+  final text = paragraph.trim();
+  if (!text.startsWith(marker) || text.length <= marker.length * 2) {
+    return false;
+  }
+  final end = text.indexOf(marker, marker.length);
+  if (end < 0) return false;
+  final tail = text.substring(end + marker.length).trim();
+  return tail == _spoilerImageSuffix && readerIllustrationUrl(text) != null;
 }
 
 /// Standalone paired markers in persisted reader content. Images keep their
@@ -161,7 +207,7 @@ String? readerIllustrationUrl(String paragraph) {
   if (uri != null && LocalBookMedia.valid(uri)) {
     return LocalImageLayout.parseSuffix(tail) == null ? null : uri.toString();
   }
-  if (tail.isNotEmpty) return null;
+  if (tail.isNotEmpty && tail != _spoilerImageSuffix) return null;
   if (uri == null ||
       !['https', 'http'].contains(uri.scheme) ||
       uri.userInfo.isNotEmpty ||

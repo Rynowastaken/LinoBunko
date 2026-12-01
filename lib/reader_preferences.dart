@@ -100,6 +100,15 @@ enum ReaderTextWeight {
   final FontWeight weight;
 }
 
+enum ReaderIllustrationMode {
+  hideSpoilers('隐藏剧透'),
+  showAll('显示全部'),
+  hideAll('全部隐藏');
+
+  const ReaderIllustrationMode(this.label);
+  final String label;
+}
+
 /// Reader-only settings: changing paper never changes the rest of the app.
 class ReaderPreferences {
   const ReaderPreferences({
@@ -137,6 +146,7 @@ class ReaderPreferences {
     this.backgroundImage,
     this.backgroundOpacity = .18,
     this.backgroundFit = BoxFit.cover,
+    this.illustrationMode = ReaderIllustrationMode.hideSpoilers,
   });
   final ReaderPaper paper;
   final double margin, paragraphGap, autoScrollSpeed;
@@ -167,6 +177,7 @@ class ReaderPreferences {
   final String? backgroundImage;
   final double backgroundOpacity;
   final BoxFit backgroundFit;
+  final ReaderIllustrationMode illustrationMode;
   String get layoutKey {
     final geometry =
         leftMargin == 26 &&
@@ -185,12 +196,15 @@ class ReaderPreferences {
         letterSpacing == .1 && textWeight == ReaderTextWeight.regular
         ? ''
         : ':text=$letterSpacing,${textWeight.name}';
+    final imagesKey = illustrationMode == ReaderIllustrationMode.hideSpoilers
+        ? ''
+        : ':images=${illustrationMode.name}';
     if (mode == ReaderMode.vertical &&
         verticalLatinOrientation == ReaderVerticalLatinOrientation.upright) {
-      return '$geometry$gapKey$textKey:latin=upright$modeKey';
+      return '$geometry$gapKey$textKey$imagesKey:latin=upright$modeKey';
     }
     // Existing preferences retain exactly the same persisted layout key.
-    return '$geometry$gapKey$modeKey$textKey';
+    return '$geometry$gapKey$modeKey$textKey$imagesKey';
   }
 
   Color background(bool dark) => switch (paper) {
@@ -250,6 +264,8 @@ class ReaderPreferences {
     if (backgroundImage != null) 'backgroundImage': backgroundImage,
     'backgroundOpacity': backgroundOpacity,
     'backgroundFit': backgroundFit.name,
+    if (illustrationMode != ReaderIllustrationMode.hideSpoilers)
+      'illustrationMode': illustrationMode.name,
   };
   factory ReaderPreferences.fromJson(Map<String, dynamic> json) {
     double number(String key, double min, double max, double fallback) {
@@ -335,6 +351,9 @@ class ReaderPreferences {
         json['pageEffect'] ?? 'staggered',
       ),
       pageSpeed: ReaderPageSpeed.values.byName(json['pageSpeed'] ?? 'normal'),
+      illustrationMode: ReaderIllustrationMode.values.byName(
+        json['illustrationMode'] ?? 'hideSpoilers',
+      ),
     );
   }
   static ReaderPreferences fromRecord(Object? record) {
@@ -382,6 +401,7 @@ class ReaderPreferences {
     bool clearBackground = false,
     double? backgroundOpacity,
     BoxFit? backgroundFit,
+    ReaderIllustrationMode? illustrationMode,
   }) => ReaderPreferences(
     paper: paper ?? this.paper,
     margin: margin ?? this.margin,
@@ -420,6 +440,7 @@ class ReaderPreferences {
         : backgroundImage ?? this.backgroundImage,
     backgroundOpacity: backgroundOpacity ?? this.backgroundOpacity,
     backgroundFit: backgroundFit ?? this.backgroundFit,
+    illustrationMode: illustrationMode ?? this.illustrationMode,
   );
 
   /// A book can keep its typography while interaction and device settings
@@ -444,6 +465,7 @@ class ReaderPreferences {
     backgroundImage: layout.backgroundImage,
     backgroundOpacity: layout.backgroundOpacity,
     backgroundFit: layout.backgroundFit,
+    illustrationMode: layout.illustrationMode,
     tapPaging: tapPaging,
     tapBothSidesNext: tapBothSidesNext,
     volumePaging: volumePaging,

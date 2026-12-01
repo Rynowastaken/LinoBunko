@@ -5978,6 +5978,7 @@ class _ReaderPageState extends State<ReaderPage>
   final _contentTapSurface = ReaderTapSurfaceController();
   late ReaderMode _readerMode;
   late bool _chapterEntrance;
+  late ReaderIllustrationMode _illustrationMode;
   bool get _paginated => _readerMode.paginated;
   ReadingPosition? _restorePending;
   bool _restoreQueued = false;
@@ -6253,8 +6254,25 @@ class _ReaderPageState extends State<ReaderPage>
     (widget.state.hiddenReaderLanguagesFor(widget.novel.id).toList()..sort())
         .join(','),
     widget.state.onlyReaderLanguageFor(widget.novel.id),
+    _readerPreferences.illustrationMode,
     _illustrationGeneration,
   );
+
+  ReaderContent _applyContentDisplayFilters(
+    ReaderContent source, {
+    Set<String>? hiddenLanguages,
+    String? onlyLanguage,
+    ReaderIllustrationMode? illustrationMode,
+  }) => source
+      .withHiddenLanguages(
+        hiddenLanguages ??
+            widget.state.hiddenReaderLanguagesFor(widget.novel.id),
+        onlyLanguage:
+            onlyLanguage ?? widget.state.onlyReaderLanguageFor(widget.novel.id),
+      )
+      .withIllustrationMode(
+        illustrationMode ?? _readerPreferences.illustrationMode,
+      );
   _PreparedReaderChapter? _cachedDisplay(int index) {
     final value = _preparedDisplay[index];
     return value?.spec == _displaySpec ? value?.chapter : null;
@@ -6325,27 +6343,54 @@ class _ReaderPageState extends State<ReaderPage>
     final hideSystemStatus = _readerPreferences.hideSystemStatus;
     final showStatusInfo = _readerPreferences.showStatusInfo;
     final chapterEntrance = _readerPreferences.chapterEntrance;
+    final illustrationMode = _readerPreferences.illustrationMode;
+    final illustrationChanged = illustrationMode != _illustrationMode;
     if (mode != _readerMode ||
         hideSystemStatus != _hideSystemStatus ||
         showStatusInfo != _showStatusInfo ||
-        chapterEntrance != _chapterEntrance) {
+        chapterEntrance != _chapterEntrance ||
+        illustrationChanged) {
       final position = _currentPosition();
-      if (position != null) _prepareRestore(position);
+      if (position != null) {
+        _prepareRestore(position, alignStart: illustrationChanged);
+      }
       _selection.clear();
       _stopAutoScroll();
     }
+    final filteredContent = illustrationChanged && _unfilteredContent != null
+        ? _applyContentDisplayFilters(
+            _unfilteredContent!,
+            illustrationMode: illustrationMode,
+          )
+        : null;
     if (paper != _paper ||
         mode != _readerMode ||
         hideSystemStatus != _hideSystemStatus ||
         showStatusInfo != _showStatusInfo ||
-        chapterEntrance != _chapterEntrance) {
+        chapterEntrance != _chapterEntrance ||
+        illustrationChanged) {
       setState(() {
         _paper = paper;
         _readerMode = mode;
         _hideSystemStatus = hideSystemStatus;
         _showStatusInfo = showStatusInfo;
         _chapterEntrance = chapterEntrance;
+        _illustrationMode = illustrationMode;
+        if (filteredContent != null) {
+          _currentContent = filteredContent;
+          _preparedDisplay[_chapter] = (
+            spec: _displaySpec,
+            chapter: (
+              content: filteredContent,
+              unfiltered: _unfilteredContent!,
+            ),
+          );
+          _content = Future.value((content: filteredContent, error: null));
+        }
       });
+      if (illustrationChanged && _unfilteredContent != null) {
+        _prefetchAdjacent();
+      }
     }
   }
 
@@ -6536,6 +6581,7 @@ class _ReaderPageState extends State<ReaderPage>
     _showStatusInfo = _readerPreferences.showStatusInfo;
     _readerMode = _readerPreferences.mode;
     _chapterEntrance = _readerPreferences.chapterEntrance;
+    _illustrationMode = _readerPreferences.illustrationMode;
     _chromeTarget = widget.state.readerChromeVisible;
     widget.state.readerSettingsChanges.addListener(_paperChanged);
     widget.state.illustrationChanges.addListener(_illustrationLayoutChanged);
@@ -6602,6 +6648,7 @@ class _ReaderPageState extends State<ReaderPage>
       _paper = _readerPreferences.paper;
       _hideSystemStatus = _readerPreferences.hideSystemStatus;
       _showStatusInfo = _readerPreferences.showStatusInfo;
+      _illustrationMode = _readerPreferences.illustrationMode;
     }
   }
 
@@ -7163,6 +7210,7 @@ class _ReaderPageState extends State<ReaderPage>
     final region = _readerRegion ?? 'CN';
     final hidden = widget.state.hiddenReaderLanguagesFor(widget.novel.id);
     final only = widget.state.onlyReaderLanguageFor(widget.novel.id);
+    final illustrationMode = _readerPreferences.illustrationMode;
     late final Future<_PreparedReaderChapter> request;
     request = () async {
       try {
@@ -7178,7 +7226,12 @@ class _ReaderPageState extends State<ReaderPage>
         final localized = await placed.localizedAsync(Locale('zh', region));
         final result = (
           unfiltered: localized,
-          content: localized.withHiddenLanguages(hidden, onlyLanguage: only),
+          content: _applyContentDisplayFilters(
+            localized,
+            hiddenLanguages: hidden,
+            onlyLanguage: only,
+            illustrationMode: illustrationMode,
+          ),
         );
         if (mounted &&
             spec == _displaySpec &&
@@ -7788,10 +7841,7 @@ class _ReaderPageState extends State<ReaderPage>
       final localized = await placed.localizedAsync(
         Locale('zh', _readerRegion ?? 'CN'),
       );
-      final content = localized.withHiddenLanguages(
-        widget.state.hiddenReaderLanguagesFor(widget.novel.id),
-        onlyLanguage: widget.state.onlyReaderLanguageFor(widget.novel.id),
-      );
+      final content = _applyContentDisplayFilters(localized);
       if (!mounted || chapter != _chapter || generation != _contentGeneration) {
         return;
       }
@@ -8253,7 +8303,8 @@ class _ReaderPageState extends State<ReaderPage>
       });
     }
     final order = content.readingOrder;
-    if (content.languageFilter.isNotEmpty &&
+    if ((content.languageFilter.isNotEmpty ||
+            content.illustrationFilter.isNotEmpty) &&
         order != null &&
         order.isNotEmpty &&
         !order.contains(resolved.paragraphIndex)) {
@@ -8817,8 +8868,9 @@ class _ReaderPageState extends State<ReaderPage>
     if (!mounted || !identical(source, _unfilteredContent)) return;
     _selection.clear();
     _stopAutoScroll();
-    final content = source.withHiddenLanguages(
-      hidden,
+    final content = _applyContentDisplayFilters(
+      source,
+      hiddenLanguages: hidden,
       onlyLanguage: onlyLanguage,
     );
     setState(() {
@@ -9062,7 +9114,10 @@ class _ReaderPageState extends State<ReaderPage>
           novel: _sourceBook,
           chapter: _chapter,
           repository: widget.repository,
-          known: {..._preparedContent, _chapter: ?_currentContent},
+          known: {
+            ..._preparedContent,
+            _chapter: ?(_unfilteredContent ?? _currentContent),
+          },
           reduceMotion: widget.state.reduceMotion,
         ),
       ),
@@ -9084,10 +9139,7 @@ class _ReaderPageState extends State<ReaderPage>
         chapterId: _sourceBook.chapters[_chapter].id,
       ),
     ).localized(Locale('zh', _readerRegion ?? 'CN'));
-    final content = localized.withHiddenLanguages(
-      widget.state.hiddenReaderLanguagesFor(widget.novel.id),
-      onlyLanguage: widget.state.onlyReaderLanguageFor(widget.novel.id),
-    );
+    final content = _applyContentDisplayFilters(localized);
     setState(() {
       _currentContent = content;
       _unfilteredContent = localized;

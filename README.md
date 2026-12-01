@@ -61,14 +61,14 @@ Cross-platform Flutter light novel reader for **Linovelib (`tw.linovelib.com`)**
 
 ## 下載與建置
 
-前往 [Releases](https://github.com/Rynowastaken/LinoBunko/releases/latest) 下載 Android APK（多數手機／平板建議選擇 `arm64-v8a`；此預覽包使用 debug 簽章，無法直接覆蓋上游簽章版本）：
+前往 [Releases](https://github.com/Rynowastaken/LinoBunko/releases/latest) 下載 Android APK（多數手機／平板建議選擇 `arm64-v8a`；使用正式發布金鑰並附帶金鑰輪換憑證，可直接覆蓋升級本分支前版，無法直接覆蓋上游簽章版本）：
 
 | 架構 | 檔案 |
 | :-- | :-- |
-| ARM64 手機／平板（推薦） | `LinoBunko-v0.5.6-linovelib-arm64-v8a.apk` |
-| 32 位元 ARM | `LinoBunko-v0.5.6-linovelib-armeabi-v7a.apk` |
-| x86_64 模擬器／裝置 | `LinoBunko-v0.5.6-linovelib-x86_64.apk` |
-| 通用包 | `LinoBunko-v0.5.6-linovelib-universal.apk` |
+| ARM64 手機／平板（推薦） | `LinoBunko-v0.5.7-linovelib-arm64-v8a.apk` |
+| 32 位元 ARM | `LinoBunko-v0.5.7-linovelib-armeabi-v7a.apk` |
+| x86_64 模擬器／裝置 | `LinoBunko-v0.5.7-linovelib-x86_64.apk` |
+| 通用包 | `LinoBunko-v0.5.7-linovelib-universal.apk` |
 
 ```bash
 git clone https://github.com/Rynowastaken/LinoBunko.git && cd LinoBunko

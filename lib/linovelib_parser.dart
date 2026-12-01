@@ -314,7 +314,8 @@ List<NovelChapter> parseCatalogue(Document document, int bookWebsiteId) {
 
 /// Converts the chapter HTML into the paragraph format used by [ReaderContent].
 /// Images become standalone `<!--image-->url<!--image-->` paragraphs in source
-/// order, including illustrations placed in the site's hidden image block.
+/// order, while illustrations inside `#hidden-images` carry a `spoiler` suffix
+/// so reader display preferences can hide or reveal them dynamically.
 String parseChapterContent(Document document) {
   final root =
       document.querySelector('#acontent') ??
@@ -342,12 +343,14 @@ String parseChapterContent(Document document) {
     if (value.isNotEmpty) blocks.add(value);
   }
 
-  void addImage(String url) {
+  void addImage(String url, {bool spoiler = false}) {
     flush();
-    if (seenImages.add(url)) blocks.add('<!--image-->$url<!--image-->');
+    if (seenImages.add(url)) {
+      blocks.add('<!--image-->$url<!--image-->${spoiler ? 'spoiler' : ''}');
+    }
   }
 
-  void visit(Node node) {
+  void visit(Node node, {bool hidden = false}) {
     if (node is Text) {
       if (node.data.trim().isNotEmpty) buffer.write(node.data);
       return;
@@ -364,7 +367,7 @@ String parseChapterContent(Document document) {
     }
     if (tag == 'img') {
       final url = _coverUrl(node);
-      if (url != null) addImage(url);
+      if (url != null) addImage(url, spoiler: hidden);
       return;
     }
     if (tag == 'br') {
@@ -385,9 +388,10 @@ String parseChapterContent(Document document) {
       'section',
       'article',
     }.contains(tag);
+    final nextHidden = hidden || node.id == 'hidden-images';
     if (block) flush();
     for (final child in node.nodes) {
-      visit(child);
+      visit(child, hidden: nextHidden);
     }
     if (block) flush();
   }
