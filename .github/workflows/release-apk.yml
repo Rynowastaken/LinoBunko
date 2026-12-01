@@ -30,7 +30,7 @@ jobs:
     permissions:
       contents: write
     env:
-      EXPECTED_CERT_SHA256: c7b154bb2a0caf7946e972731d9278a8d3da63fe29dd6470a489eb04ac0ef481
+      EXPECTED_CERT_SHA256: d26def8d16e77f78dace271f4357df5968e205326101972e301424649717b261
     steps:
       - name: Resolve target release tag
         id: target
@@ -74,17 +74,28 @@ jobs:
             --release-body "$RUNNER_TEMP/release-body.md" \
             --github-output "$GITHUB_OUTPUT"
 
-      - name: Restore signing keystore
+      - name: Restore signing keystores and rotation lineage
         env:
           ANDROID_DEBUG_KEYSTORE_BASE64: ${{ secrets.ANDROID_DEBUG_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_SIGNING_LINEAGE_BASE64: ${{ secrets.ANDROID_SIGNING_LINEAGE_BASE64 }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_STORE_PASSWORD: ${{ secrets.ANDROID_STORE_PASSWORD }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
-          if [ -z "$ANDROID_DEBUG_KEYSTORE_BASE64" ]; then
-            echo "Missing ANDROID_DEBUG_KEYSTORE_BASE64 repository secret." >&2
-            exit 1
-          fi
+          for var in ANDROID_DEBUG_KEYSTORE_BASE64 ANDROID_KEYSTORE_BASE64 ANDROID_SIGNING_LINEAGE_BASE64 ANDROID_KEY_ALIAS ANDROID_STORE_PASSWORD ANDROID_KEY_PASSWORD; do
+            if [ -z "${!var}" ]; then
+              echo "Missing required repository secret: $var" >&2
+              exit 1
+            fi
+          done
           mkdir -p "$HOME/.android"
           printf '%s' "$ANDROID_DEBUG_KEYSTORE_BASE64" | tr -d '[:space:]' | base64 --decode > "$HOME/.android/debug.keystore"
           chmod 600 "$HOME/.android/debug.keystore"
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | tr -d '[:space:]' | base64 --decode > "$RUNNER_TEMP/release.jks"
+          chmod 600 "$RUNNER_TEMP/release.jks"
+          printf '%s' "$ANDROID_SIGNING_LINEAGE_BASE64" | tr -d '[:space:]' | base64 --decode > "$RUNNER_TEMP/release.lineage"
+          chmod 600 "$RUNNER_TEMP/release.lineage"
 
       - uses: actions/setup-java@v4
         with:
@@ -114,10 +125,13 @@ jobs:
           flutter build apk --release --split-per-abi
           flutter build apk --release
 
-      - name: Package, verify signatures, and checksum APKs
+      - name: Package, sign with rotated release key, and checksum APKs
         env:
           VERSION: ${{ steps.meta.outputs.version }}
           BUILD: ${{ steps.meta.outputs.build }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_STORE_PASSWORD: ${{ secrets.ANDROID_STORE_PASSWORD }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           SDK_ROOT="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
           APKSIGNER="$(find "$SDK_ROOT/build-tools" -name apksigner | sort -V | tail -n1)"
@@ -126,14 +140,29 @@ jobs:
           rm -rf "$STAGE"
           mkdir -p "$STAGE"
 
-          verify_and_stage() {
+          sign_verify_and_stage() {
             local src="$1"
             local dst="$2"
             local expected_code="$3"
             local expected_abi="$4"
-            cp "build/app/outputs/flutter-apk/$src" "$STAGE/$dst"
-            CERTS="$("$APKSIGNER" verify --print-certs "$STAGE/$dst")"
+            "$APKSIGNER" sign \
+              --ks "$HOME/.android/debug.keystore" \
+              --ks-key-alias androiddebugkey \
+              --ks-pass pass:android \
+              --next-signer \
+              --ks "$RUNNER_TEMP/release.jks" \
+              --ks-key-alias "$ANDROID_KEY_ALIAS" \
+              --ks-pass env:ANDROID_STORE_PASSWORD \
+              --key-pass env:ANDROID_KEY_PASSWORD \
+              --lineage "$RUNNER_TEMP/release.lineage" \
+              --rotation-min-sdk-version 28 \
+              --v4-signing-enabled false \
+              --out "$STAGE/$dst" \
+              "build/app/outputs/flutter-apk/$src"
+            CERTS="$("$APKSIGNER" verify --verbose --print-certs "$STAGE/$dst")"
             echo "$CERTS"
+            grep -Fq "Verified using v2 scheme (APK Signature Scheme v2): true" <<< "$CERTS"
+            grep -Fq "Verified using v3 scheme (APK Signature Scheme v3): true" <<< "$CERTS"
             grep -Fq "certificate SHA-256 digest: $EXPECTED_CERT_SHA256" <<< "$CERTS"
             BADGING="$("$AAPT" dump badging "$STAGE/$dst")"
             grep -Fq "name='org.mewx.wenku8_flutter.source_preview' versionCode='${expected_code}' versionName='${VERSION}'" <<< "$BADGING"
@@ -144,10 +173,10 @@ jobs:
             fi
           }
 
-          verify_and_stage "app-arm64-v8a-release.apk" "LinoBunko-v${VERSION}-linovelib-arm64-v8a.apk" "$((2000 + BUILD))" "'arm64-v8a'"
-          verify_and_stage "app-armeabi-v7a-release.apk" "LinoBunko-v${VERSION}-linovelib-armeabi-v7a.apk" "$((1000 + BUILD))" "'armeabi-v7a'"
-          verify_and_stage "app-x86_64-release.apk" "LinoBunko-v${VERSION}-linovelib-x86_64.apk" "$((4000 + BUILD))" "'x86_64'"
-          verify_and_stage "app-release.apk" "LinoBunko-v${VERSION}-linovelib-universal.apk" "$BUILD" "'arm64-v8a' 'armeabi-v7a' 'x86_64'"
+          sign_verify_and_stage "app-arm64-v8a-release.apk" "LinoBunko-v${VERSION}-linovelib-arm64-v8a.apk" "$((2000 + BUILD))" "'arm64-v8a'"
+          sign_verify_and_stage "app-armeabi-v7a-release.apk" "LinoBunko-v${VERSION}-linovelib-armeabi-v7a.apk" "$((1000 + BUILD))" "'armeabi-v7a'"
+          sign_verify_and_stage "app-x86_64-release.apk" "LinoBunko-v${VERSION}-linovelib-x86_64.apk" "$((4000 + BUILD))" "'x86_64'"
+          sign_verify_and_stage "app-release.apk" "LinoBunko-v${VERSION}-linovelib-universal.apk" "$BUILD" "'arm64-v8a' 'armeabi-v7a' 'x86_64'"
 
           (cd "$STAGE" && sha256sum LinoBunko-*.apk | sort > SHA256SUMS.txt)
           cat "$STAGE/SHA256SUMS.txt"

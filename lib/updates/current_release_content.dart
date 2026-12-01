@@ -17,7 +17,7 @@ const _bunkobonLayout =
 const _upstreamCompat =
     '应用内更新已独立接入 Rynowastaken/LinoBunko Releases；本地书籍、WebDAV/S3 同步与本地局域网续读可与上游互通，在线书目（LN-）互相隔离。';
 const _installNotes =
-    'Android 安装包使用调试签名，可直接侧载（覆盖不同签名预览版前请先备份）；iOS IPA 与 HarmonyOS HAP 需自行签名后安装。';
+    'Android 安装包采用正式发布密钥签名并附带密钥轮换凭证，可直接覆盖升级前版（覆盖不同来源包前请先备份）；iOS IPA 与 HarmonyOS HAP 需自行签名后安装。';
 
 const publicReleaseNotes =
     '''
