@@ -1019,13 +1019,13 @@ class LinovelibAccount extends WenkuAccount {
         if (rawChapId != null) {
           final siteChapId = int.tryParse(rawChapId) ?? 0;
           final text = normalizeText(a.text);
-          if (_isBookmarkLink(container, a, cidMatch != null, text) &&
+          if (_isBookmarkLink(container, a, text) &&
               siteChapId > 0 &&
               siteChapId <= LinovelibIds.maxWebsiteId) {
             bookmarkChapterId = LinovelibIds.chapter(siteChapId);
             final cleaned = _cleanBookcaseChapterText(text);
             if (cleaned.isNotEmpty) bookmarkChapter = cleaned;
-          } else if (chapMatch != null) {
+          } else {
             latestChapterId = siteChapId;
             final cleaned = _cleanBookcaseChapterText(text);
             if (cleaned.isNotEmpty) latestChapter = cleaned;
@@ -1100,20 +1100,17 @@ class LinovelibAccount extends WenkuAccount {
     return (books: books, caseIds: caseIds);
   }
 
-  bool _isBookmarkLink(
-    Element container,
-    Element link,
-    bool hasCidParam,
-    String text,
-  ) {
+  bool _isBookmarkLink(Element container, Element link, String text) {
     if (text.contains('最新') || text.contains('更新')) return false;
-    if (hasCidParam) return true;
     for (
       Element? node = link;
       node != null && !identical(node, container);
       node = node.parent
     ) {
       final cls = (node.attributes['class'] ?? '').toLowerCase();
+      if (cls.contains('latest') || cls.contains('new')) {
+        return false;
+      }
       if (cls.contains('mark') ||
           cls.contains('bookmark') ||
           cls.contains('readed') ||

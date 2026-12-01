@@ -296,6 +296,7 @@ class ContinueReadingState extends ChangeNotifier {
     required String peerName,
     Map<int, String> chapterTitles = const {},
     Duration clockDriftTolerance = const Duration(seconds: 5),
+    bool showNotice = true,
   }) async {
     final normalizedPeer = peerName.trim();
     if (normalizedPeer.isEmpty) return;
@@ -337,13 +338,15 @@ class ContinueReadingState extends ChangeNotifier {
       }
     }
 
-    final candidate = _pickNotice(
-      merged: merged,
-      activeReaders: activeReaders,
-      peerName: normalizedPeer,
-      chapterTitles: chapterTitles,
-      clockDriftTolerance: clockDriftTolerance,
-    );
+    final candidate = showNotice
+        ? _pickNotice(
+            merged: merged,
+            activeReaders: activeReaders,
+            peerName: normalizedPeer,
+            chapterTitles: chapterTitles,
+            clockDriftTolerance: clockDriftTolerance,
+          )
+        : null;
     if (candidate != null) {
       final currentNotice = _liveNotice;
       if (currentNotice == null ||

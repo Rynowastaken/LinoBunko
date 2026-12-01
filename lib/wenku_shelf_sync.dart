@@ -324,9 +324,8 @@ class WenkuShelfSync extends ChangeNotifier with WidgetsBindingObserver {
       final prevCloud = lastBookmarks[cloudBook.id];
       nextBookmarks[cloudBook.id] = cid;
       final localPos = library.positionFor(cloudBook.id);
-      final changedRemotely =
-          (prevCloud != null && prevCloud != cid) ||
-          (prevCloud == null && localPos == null);
+      // Seed baseline silently on first discovery; only merge actual remote changes.
+      final changedRemotely = prevCloud != null && prevCloud != cid;
       if (!changedRemotely ||
           _lastPushedChapters[cloudBook.id] == cid ||
           localPos?.chapterId == cid) {
@@ -396,6 +395,7 @@ class WenkuShelfSync extends ChangeNotifier with WidgetsBindingObserver {
           peerName: '云书签',
           chapterTitles: chapterTitles,
           clockDriftTolerance: Duration.zero,
+          showNotice: false,
         );
       } finally {
         _suppressBookmarkPush = false;
