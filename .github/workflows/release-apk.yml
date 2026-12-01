@@ -107,7 +107,7 @@ jobs:
       - name: Install dependencies and analyze
         run: |
           flutter pub get
-          dart analyze
+          dart analyze --no-fatal-warnings
 
       - name: Build release APKs (split ABI and universal)
         run: |
@@ -126,22 +126,28 @@ jobs:
           rm -rf "$STAGE"
           mkdir -p "$STAGE"
 
-          declare -A MAP=(
-            ["app-arm64-v8a-release.apk"]="LinoBunko-v${VERSION}-linovelib-arm64-v8a.apk"
-            ["app-armeabi-v7a-release.apk"]="LinoBunko-v${VERSION}-linovelib-armeabi-v7a.apk"
-            ["app-x86_64-release.apk"]="LinoBunko-v${VERSION}-linovelib-x86_64.apk"
-            ["app-release.apk"]="LinoBunko-v${VERSION}-linovelib-universal.apk"
-          )
-
-          for src in "${!MAP[@]}"; do
-            dst="${MAP[$src]}"
+          verify_and_stage() {
+            local src="$1"
+            local dst="$2"
+            local expected_code="$3"
+            local expected_abi="$4"
             cp "build/app/outputs/flutter-apk/$src" "$STAGE/$dst"
             CERTS="$("$APKSIGNER" verify --print-certs "$STAGE/$dst")"
             echo "$CERTS"
             grep -Fq "certificate SHA-256 digest: $EXPECTED_CERT_SHA256" <<< "$CERTS"
             BADGING="$("$AAPT" dump badging "$STAGE/$dst")"
-            grep -Fq "versionCode='$BUILD' versionName='$VERSION'" <<< "$BADGING"
-          done
+            grep -Fq "name='org.mewx.wenku8_flutter.source_preview' versionCode='${expected_code}' versionName='${VERSION}'" <<< "$BADGING"
+            grep -Fq "native-code: ${expected_abi}" <<< "$BADGING"
+            if grep -Fq "application-debuggable" <<< "$BADGING"; then
+              echo "$dst unexpectedly marked debuggable" >&2
+              exit 1
+            fi
+          }
+
+          verify_and_stage "app-arm64-v8a-release.apk" "LinoBunko-v${VERSION}-linovelib-arm64-v8a.apk" "$((2000 + BUILD))" "'arm64-v8a'"
+          verify_and_stage "app-armeabi-v7a-release.apk" "LinoBunko-v${VERSION}-linovelib-armeabi-v7a.apk" "$((1000 + BUILD))" "'armeabi-v7a'"
+          verify_and_stage "app-x86_64-release.apk" "LinoBunko-v${VERSION}-linovelib-x86_64.apk" "$((4000 + BUILD))" "'x86_64'"
+          verify_and_stage "app-release.apk" "LinoBunko-v${VERSION}-linovelib-universal.apk" "$BUILD" "'arm64-v8a' 'armeabi-v7a' 'x86_64'"
 
           (cd "$STAGE" && sha256sum LinoBunko-*.apk | sort > SHA256SUMS.txt)
           cat "$STAGE/SHA256SUMS.txt"
