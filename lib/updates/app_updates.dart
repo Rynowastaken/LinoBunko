@@ -17,8 +17,8 @@ const updateRepository = String.fromEnvironment(
   'UPDATE_REPOSITORY',
   defaultValue: forkUpdateRepository,
 );
-const currentAppVersion = '0.5.5';
-const currentAppBuild = 267;
+const currentAppVersion = '0.5.6';
+const currentAppBuild = 268;
 
 class ReleaseVersion implements Comparable<ReleaseVersion> {
   const ReleaseVersion(this.major, this.minor, this.patch, [this.build = 0]);
