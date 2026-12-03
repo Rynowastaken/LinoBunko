@@ -109,6 +109,16 @@ enum ReaderIllustrationMode {
   final String label;
 }
 
+enum ReaderContentScript {
+  followApp('跟随应用'),
+  simplified('简体'),
+  traditional('繁體'),
+  original('原书');
+
+  const ReaderContentScript(this.label);
+  final String label;
+}
+
 /// Reader-only settings: changing paper never changes the rest of the app.
 class ReaderPreferences {
   const ReaderPreferences({
@@ -147,6 +157,7 @@ class ReaderPreferences {
     this.backgroundOpacity = .18,
     this.backgroundFit = BoxFit.cover,
     this.illustrationMode = ReaderIllustrationMode.hideSpoilers,
+    this.contentScript = ReaderContentScript.followApp,
   });
   final ReaderPaper paper;
   final double margin, paragraphGap, autoScrollSpeed;
@@ -178,6 +189,7 @@ class ReaderPreferences {
   final double backgroundOpacity;
   final BoxFit backgroundFit;
   final ReaderIllustrationMode illustrationMode;
+  final ReaderContentScript contentScript;
   String get layoutKey {
     final geometry =
         leftMargin == 26 &&
@@ -266,6 +278,8 @@ class ReaderPreferences {
     'backgroundFit': backgroundFit.name,
     if (illustrationMode != ReaderIllustrationMode.hideSpoilers)
       'illustrationMode': illustrationMode.name,
+    if (contentScript != ReaderContentScript.followApp)
+      'contentScript': contentScript.name,
   };
   factory ReaderPreferences.fromJson(Map<String, dynamic> json) {
     double number(String key, double min, double max, double fallback) {
@@ -354,6 +368,11 @@ class ReaderPreferences {
       illustrationMode: ReaderIllustrationMode.values.byName(
         json['illustrationMode'] ?? 'hideSpoilers',
       ),
+      contentScript:
+          ReaderContentScript.values
+              .where((v) => v.name == json['contentScript'])
+              .firstOrNull ??
+          ReaderContentScript.followApp,
     );
   }
   static ReaderPreferences fromRecord(Object? record) {
@@ -402,6 +421,7 @@ class ReaderPreferences {
     double? backgroundOpacity,
     BoxFit? backgroundFit,
     ReaderIllustrationMode? illustrationMode,
+    ReaderContentScript? contentScript,
   }) => ReaderPreferences(
     paper: paper ?? this.paper,
     margin: margin ?? this.margin,
@@ -441,6 +461,7 @@ class ReaderPreferences {
     backgroundOpacity: backgroundOpacity ?? this.backgroundOpacity,
     backgroundFit: backgroundFit ?? this.backgroundFit,
     illustrationMode: illustrationMode ?? this.illustrationMode,
+    contentScript: contentScript ?? this.contentScript,
   );
 
   /// A book can keep its typography while interaction and device settings
@@ -466,6 +487,7 @@ class ReaderPreferences {
     backgroundOpacity: layout.backgroundOpacity,
     backgroundFit: layout.backgroundFit,
     illustrationMode: layout.illustrationMode,
+    contentScript: layout.contentScript,
     tapPaging: tapPaging,
     tapBothSidesNext: tapBothSidesNext,
     volumePaging: volumePaging,

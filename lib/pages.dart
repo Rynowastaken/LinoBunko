@@ -3137,7 +3137,9 @@ class SettingsPage extends StatelessWidget {
             context,
             id: 'reading',
             title: '阅读与外观',
-            subtitle: '外观模式、主题配色、字体与听书',
+            subtitle: LocalPlatform.listening
+                ? '外观模式、主题配色、字体与听书'
+                : '外观模式、主题配色与字体',
             code: 'SYSTEM / READING',
             icon: CupertinoIcons.textformat,
             options: _readingOptions,
@@ -3147,7 +3149,9 @@ class SettingsPage extends StatelessWidget {
             context,
             id: 'effects',
             title: '性能与动效',
-            subtitle: '振动反馈、帧率偏好与动态效果',
+            subtitle: LocalPlatform.readerAppearance
+                ? '振动反馈、帧率偏好与动态效果'
+                : '视觉效果与动态偏好',
             code: 'SYSTEM / EFFECTS',
             icon: CupertinoIcons.speedometer,
             options: _effectsOptions,
@@ -3168,19 +3172,23 @@ class SettingsPage extends StatelessWidget {
             ),
             const SizedBox(height: 14),
           ],
-          FeatureEntry(
-            key: const ValueKey('settings-reading-widgets'),
-            title: '小组件',
-            subtitle: '配置桌面上的阅读主题与隐私',
-            icon: CupertinoIcons.square_grid_2x2,
-            onTap: () => pushNovelPage<void>(
-              context,
-              ReadingWidgetSettingsPage(state: state),
-              reduceMotion: state.reduceMotion,
-              slot: ('settings', 'reading-widgets'),
+          if (LocalPlatform.android ||
+              LocalPlatform.ios ||
+              LocalPlatform.harmony) ...[
+            FeatureEntry(
+              key: const ValueKey('settings-reading-widgets'),
+              title: '小组件',
+              subtitle: '配置桌面上的阅读主题与隐私',
+              icon: CupertinoIcons.square_grid_2x2,
+              onTap: () => pushNovelPage<void>(
+                context,
+                ReadingWidgetSettingsPage(state: state),
+                reduceMotion: state.reduceMotion,
+                slot: ('settings', 'reading-widgets'),
+              ),
             ),
-          ),
-          const SizedBox(height: 14),
+            const SizedBox(height: 14),
+          ],
           _sectionEntry(
             context,
             id: 'data',
@@ -3243,16 +3251,18 @@ class SettingsPage extends StatelessWidget {
     ContentPanel(
       child: Column(
         children: [
-          _toggleSetting(
-            context,
-            keyName: 'settings-force-portrait',
-            icon: CupertinoIcons.lock_rotation,
-            title: '强制竖屏',
-            description: '仅本 App 固定竖屏，关闭后跟随系统',
-            value: state.forcePortrait,
-            onChanged: state.setForcePortrait,
-          ),
-          const Divider(height: 22),
+          if (LocalPlatform.readerAppearance) ...[
+            _toggleSetting(
+              context,
+              keyName: 'settings-force-portrait',
+              icon: CupertinoIcons.lock_rotation,
+              title: '强制竖屏',
+              description: '仅本 App 固定竖屏，关闭后跟随系统',
+              value: state.forcePortrait,
+              onChanged: state.setForcePortrait,
+            ),
+            const Divider(height: 22),
+          ],
           _toggleSetting(
             context,
             keyName: 'settings-direct-reading',
@@ -3465,10 +3475,12 @@ class SettingsPage extends StatelessWidget {
   ];
 
   List<Widget> _effectsOptions(BuildContext context) => [
-    sectionHeader(context, '显示流畅度', ''),
-    const SizedBox(height: 14),
-    const FrameRateOptions(),
-    const SizedBox(height: 14),
+    if (LocalPlatform.readerAppearance) ...[
+      sectionHeader(context, '显示流畅度', ''),
+      const SizedBox(height: 14),
+      const FrameRateOptions(),
+      const SizedBox(height: 14),
+    ],
     ContentPanel(
       key: const ValueKey('settings-performance'),
       onTap: () => pushNovelPage<void>(
@@ -3570,32 +3582,34 @@ class SettingsPage extends StatelessWidget {
         ],
       ),
     ),
-    const SizedBox(height: 24),
-    sectionHeader(context, '触感反馈', ''),
-    const SizedBox(height: 14),
-    ContentPanel(
-      key: const ValueKey('settings-haptics'),
-      onTap: () => pushNovelPage<void>(
-        context,
-        HapticSettingsPage(state: state),
-        reduceMotion: state.reduceMotion,
-      ),
-      child: Row(
-        children: [
-          const ArchiveIcon(CupertinoIcons.waveform, size: 21),
-          const SizedBox(width: 12),
-          const Expanded(
-            child: AppText(
-              '振动反馈',
-              style: TextStyle(fontWeight: FontWeight.w600),
+    if (!LocalPlatform.desktop) ...[
+      const SizedBox(height: 24),
+      sectionHeader(context, '触感反馈', ''),
+      const SizedBox(height: 14),
+      ContentPanel(
+        key: const ValueKey('settings-haptics'),
+        onTap: () => pushNovelPage<void>(
+          context,
+          HapticSettingsPage(state: state),
+          reduceMotion: state.reduceMotion,
+        ),
+        child: Row(
+          children: [
+            const ArchiveIcon(CupertinoIcons.waveform, size: 21),
+            const SizedBox(width: 12),
+            const Expanded(
+              child: AppText(
+                '振动反馈',
+                style: TextStyle(fontWeight: FontWeight.w600),
+              ),
             ),
-          ),
-          AppText(state.haptics.enabled ? '已开启' : '已关闭'),
-          const SizedBox(width: 10),
-          const ArchiveIcon(CupertinoIcons.chevron_right, size: 14),
-        ],
+            AppText(state.haptics.enabled ? '已开启' : '已关闭'),
+            const SizedBox(width: 10),
+            const ArchiveIcon(CupertinoIcons.chevron_right, size: 14),
+          ],
+        ),
       ),
-    ),
+    ],
   ];
 
   List<Widget> _dataOptions(BuildContext context) => [
@@ -3686,6 +3700,8 @@ class SettingsPage extends StatelessWidget {
           reduceMotion: state.reduceMotion,
         ),
       ),
+    ],
+    if (LocalPlatform.fileActions) ...[
       const SizedBox(height: 14),
       FeatureEntry(
         title: '清理插图缓存',
@@ -5979,6 +5995,7 @@ class _ReaderPageState extends State<ReaderPage>
   late ReaderMode _readerMode;
   late bool _chapterEntrance;
   late ReaderIllustrationMode _illustrationMode;
+  late ReaderContentScript _contentScript;
   bool get _paginated => _readerMode.paginated;
   ReadingPosition? _restorePending;
   bool _restoreQueued = false;
@@ -6002,6 +6019,7 @@ class _ReaderPageState extends State<ReaderPage>
   bool _saveQueued = false;
   Timer? _idleSave;
   final _activityOverlays = <String>{};
+  final _readerFocusNode = FocusNode(debugLabel: 'reader-keyboard');
   bool get _catalogueOpen => _activityOverlays.contains('catalogue');
   set _catalogueOpen(bool value) => _activityOverlay('catalogue', value);
   bool get _toolsOpen => _activityOverlays.contains('tools');
@@ -6024,12 +6042,25 @@ class _ReaderPageState extends State<ReaderPage>
   bool _activityForeground = true;
   bool _activityStartQueued = false;
 
+  void _restoreReaderFocus() {
+    if (!mounted ||
+        !_activityRouteCurrent ||
+        _activityOverlays.isNotEmpty ||
+        _selection.value) {
+      return;
+    }
+    _readerFocusNode.requestFocus();
+  }
+
   void _activityOverlay(String overlay, bool open) {
     if (_activityOverlays.contains(overlay) == open) return;
     if (open) {
       _activityOverlays.add(overlay);
     } else {
       _activityOverlays.remove(overlay);
+      if (_activityOverlays.isEmpty) {
+        WidgetsBinding.instance.addPostFrameCallback((_) => _restoreReaderFocus());
+      }
     }
     _syncReadingActivity();
   }
@@ -6249,8 +6280,21 @@ class _ReaderPageState extends State<ReaderPage>
   final _displayLoads =
       <int, ({Object spec, Future<_PreparedReaderChapter> request})>{};
   int _illustrationGeneration = 0;
+  String? get _effectiveContentRegion =>
+      switch (_readerPreferences.contentScript) {
+        ReaderContentScript.followApp => _readerRegion ?? 'CN',
+        ReaderContentScript.simplified => 'CN',
+        ReaderContentScript.traditional => _readerRegion == 'HK' ? 'HK' : 'TW',
+        ReaderContentScript.original => null,
+      };
+
+  Locale? get _contentLocale {
+    final region = _effectiveContentRegion;
+    return region == null ? null : Locale('zh', region);
+  }
+
   Object get _displaySpec => (
-    _readerRegion ?? 'CN',
+    _effectiveContentRegion ?? 'original',
     (widget.state.hiddenReaderLanguagesFor(widget.novel.id).toList()..sort())
         .join(','),
     widget.state.onlyReaderLanguageFor(widget.novel.id),
@@ -6345,11 +6389,14 @@ class _ReaderPageState extends State<ReaderPage>
     final chapterEntrance = _readerPreferences.chapterEntrance;
     final illustrationMode = _readerPreferences.illustrationMode;
     final illustrationChanged = illustrationMode != _illustrationMode;
+    final contentScript = _readerPreferences.contentScript;
+    final scriptChanged = contentScript != _contentScript;
     if (mode != _readerMode ||
         hideSystemStatus != _hideSystemStatus ||
         showStatusInfo != _showStatusInfo ||
         chapterEntrance != _chapterEntrance ||
-        illustrationChanged) {
+        illustrationChanged ||
+        scriptChanged) {
       final position = _currentPosition();
       if (position != null) {
         _prepareRestore(position, alignStart: illustrationChanged);
@@ -6357,7 +6404,8 @@ class _ReaderPageState extends State<ReaderPage>
       _selection.clear();
       _stopAutoScroll();
     }
-    final filteredContent = illustrationChanged && _unfilteredContent != null
+    final filteredContent =
+        !scriptChanged && illustrationChanged && _unfilteredContent != null
         ? _applyContentDisplayFilters(
             _unfilteredContent!,
             illustrationMode: illustrationMode,
@@ -6368,7 +6416,8 @@ class _ReaderPageState extends State<ReaderPage>
         hideSystemStatus != _hideSystemStatus ||
         showStatusInfo != _showStatusInfo ||
         chapterEntrance != _chapterEntrance ||
-        illustrationChanged) {
+        illustrationChanged ||
+        scriptChanged) {
       setState(() {
         _paper = paper;
         _readerMode = mode;
@@ -6376,7 +6425,10 @@ class _ReaderPageState extends State<ReaderPage>
         _showStatusInfo = showStatusInfo;
         _chapterEntrance = chapterEntrance;
         _illustrationMode = illustrationMode;
-        if (filteredContent != null) {
+        _contentScript = contentScript;
+        if (scriptChanged) {
+          _content = _loadContent();
+        } else if (filteredContent != null) {
           _currentContent = filteredContent;
           _preparedDisplay[_chapter] = (
             spec: _displaySpec,
@@ -6388,7 +6440,9 @@ class _ReaderPageState extends State<ReaderPage>
           _content = Future.value((content: filteredContent, error: null));
         }
       });
-      if (illustrationChanged && _unfilteredContent != null) {
+      if (!scriptChanged &&
+          illustrationChanged &&
+          _unfilteredContent != null) {
         _prefetchAdjacent();
       }
     }
@@ -6543,6 +6597,7 @@ class _ReaderPageState extends State<ReaderPage>
     if (_selection.value) {
       AppHaptics.play(context, HapticCue.selection);
       _selection.clear();
+      _restoreReaderFocus();
       return;
     }
     if (_autoRunning) {
@@ -6552,9 +6607,11 @@ class _ReaderPageState extends State<ReaderPage>
     }
     final direction = _contentTapDirection(details);
     if (direction != 0) {
+      _restoreReaderFocus();
       _pageBy(direction);
       return;
     }
+    _restoreReaderFocus();
     _toggleChrome();
   }
 
@@ -6582,6 +6639,7 @@ class _ReaderPageState extends State<ReaderPage>
     _readerMode = _readerPreferences.mode;
     _chapterEntrance = _readerPreferences.chapterEntrance;
     _illustrationMode = _readerPreferences.illustrationMode;
+    _contentScript = _readerPreferences.contentScript;
     _chromeTarget = widget.state.readerChromeVisible;
     widget.state.readerSettingsChanges.addListener(_paperChanged);
     widget.state.illustrationChanges.addListener(_illustrationLayoutChanged);
@@ -6649,6 +6707,7 @@ class _ReaderPageState extends State<ReaderPage>
       _hideSystemStatus = _readerPreferences.hideSystemStatus;
       _showStatusInfo = _readerPreferences.showStatusInfo;
       _illustrationMode = _readerPreferences.illustrationMode;
+      _contentScript = _readerPreferences.contentScript;
     }
   }
 
@@ -6707,6 +6766,7 @@ class _ReaderPageState extends State<ReaderPage>
     _chrome.dispose();
     _autoScroll.dispose();
     _autoPageTimer?.cancel();
+    _readerFocusNode.dispose();
     super.dispose();
   }
 
@@ -6738,12 +6798,14 @@ class _ReaderPageState extends State<ReaderPage>
       _readerRegion = region;
       _content = _loadContent();
     } else if (_readerRegion != region) {
-      final position = _currentPosition();
-      if (position != null) _prepareRestore(position);
+      final previousEffective = _effectiveContentRegion;
       _readerRegion = region;
-      _content = _loadContent();
+      if (previousEffective != _effectiveContentRegion) {
+        final position = _currentPosition();
+        if (position != null) _prepareRestore(position);
+        _content = _loadContent();
+      }
     }
-    _readerRegion = region;
     final listening = ListeningScope.maybeOf(context);
     if (listening != _listening) {
       _listening?.snapshot.removeListener(_listeningChanged);
@@ -7207,7 +7269,7 @@ class _ReaderPageState extends State<ReaderPage>
         return request;
       }
     }
-    final region = _readerRegion ?? 'CN';
+    final contentLocale = _contentLocale;
     final hidden = widget.state.hiddenReaderLanguagesFor(widget.novel.id);
     final only = widget.state.onlyReaderLanguageFor(widget.novel.id);
     final illustrationMode = _readerPreferences.illustrationMode;
@@ -7223,7 +7285,7 @@ class _ReaderPageState extends State<ReaderPage>
             chapterId: _sourceBook.chapters[index].id,
           ),
         );
-        final localized = await placed.localizedAsync(Locale('zh', region));
+        final localized = await placed.localizedAsync(contentLocale);
         final result = (
           unfiltered: localized,
           content: _applyContentDisplayFilters(
@@ -7654,6 +7716,7 @@ class _ReaderPageState extends State<ReaderPage>
     }
     _chromeTarget = visible;
     _animateChrome(visible);
+    if (!visible) _restoreReaderFocus();
   }
 
   void _animateChrome(bool visible) {
@@ -7743,6 +7806,7 @@ class _ReaderPageState extends State<ReaderPage>
     if (_selection.value) {
       AppHaptics.play(context, HapticCue.selection);
       _selection.clear();
+      _restoreReaderFocus();
       return;
     }
     _stopAutoScroll();
@@ -7838,9 +7902,7 @@ class _ReaderPageState extends State<ReaderPage>
           chapterId: _sourceBook.chapters[chapter].id,
         ),
       );
-      final localized = await placed.localizedAsync(
-        Locale('zh', _readerRegion ?? 'CN'),
-      );
+      final localized = await placed.localizedAsync(_contentLocale);
       final content = _applyContentDisplayFilters(localized);
       if (!mounted || chapter != _chapter || generation != _contentGeneration) {
         return;
@@ -8394,7 +8456,7 @@ class _ReaderPageState extends State<ReaderPage>
   double _readerHeaderTop(BuildContext context) {
     final safe = MediaQuery.viewPaddingOf(context).top;
     return math.max(
-      LocalPlatform.ios ? safe : 0,
+      LocalPlatform.ios || LocalPlatform.desktop ? safe : 0,
       safe + _chromeStatusInset(context) - 6,
     );
   }
@@ -9138,7 +9200,7 @@ class _ReaderPageState extends State<ReaderPage>
         widget.novel.id,
         chapterId: _sourceBook.chapters[_chapter].id,
       ),
-    ).localized(Locale('zh', _readerRegion ?? 'CN'));
+    ).localized(_contentLocale);
     final content = _applyContentDisplayFilters(localized);
     setState(() {
       _currentContent = content;
@@ -9651,15 +9713,18 @@ class _ReaderPageState extends State<ReaderPage>
                           ),
                         ),
                       ),
-                      SizedBox(
-                        width: 46,
-                        child: GlassIconButton(
-                          key: const ValueKey('reader-listening-entry'),
-                          icon: CupertinoIcons.headphones,
-                          label: '听书',
-                          onPressed: _listening == null ? null : _listen,
-                        ),
-                      ),
+                      if (LocalPlatform.listening)
+                        SizedBox(
+                          width: 46,
+                          child: GlassIconButton(
+                            key: const ValueKey('reader-listening-entry'),
+                            icon: CupertinoIcons.headphones,
+                            label: '听书',
+                            onPressed: _listening == null ? null : _listen,
+                          ),
+                        )
+                      else
+                        const SizedBox(width: 46),
                     ],
                   ),
                 ],
@@ -10296,6 +10361,14 @@ class _ReaderPageState extends State<ReaderPage>
                           _pageBy(1),
                       const SingleActivator(LogicalKeyboardKey.pageUp): () =>
                           _pageBy(-1),
+                      const SingleActivator(LogicalKeyboardKey.arrowDown): () =>
+                          _pageBy(1),
+                      const SingleActivator(LogicalKeyboardKey.arrowUp): () =>
+                          _pageBy(-1),
+                      const SingleActivator(LogicalKeyboardKey.arrowLeft): () =>
+                          _pageBy(_readerMode == ReaderMode.vertical ? 1 : -1),
+                      const SingleActivator(LogicalKeyboardKey.arrowRight): () =>
+                          _pageBy(_readerMode == ReaderMode.vertical ? -1 : 1),
                       const SingleActivator(LogicalKeyboardKey.home): () =>
                           _seekProgress(0),
                       const SingleActivator(LogicalKeyboardKey.end): () =>
@@ -10308,8 +10381,17 @@ class _ReaderPageState extends State<ReaderPage>
                         LogicalKeyboardKey.keyF,
                         meta: true,
                       ): _findInChapter,
+                      const SingleActivator(LogicalKeyboardKey.escape): () {
+                        if (_chromeTarget) {
+                          _showChrome(false);
+                        } else if (mounted &&
+                            ModalRoute.isCurrentOf(context) != false) {
+                          unawaited(Navigator.maybePop(context));
+                        }
+                      },
                     },
                     child: Focus(
+                      focusNode: _readerFocusNode,
                       autofocus: true,
                       child: Semantics(
                         customSemanticsActions: {
@@ -11265,7 +11347,7 @@ class _ReaderPageState extends State<ReaderPage>
           content: content,
           novel: _sourceBook,
           repository: widget.repository,
-          locale: Locale('zh', _readerRegion ?? 'CN'),
+          locale: _contentLocale,
           wholeBook: wholeBook,
         ),
       );

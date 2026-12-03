@@ -16,6 +16,7 @@ analyzer:
     - platforms/harmony/harmony_gallery_save_button.dart
     - android/**
     - ios/**
+    - linux/**
 
 linter:
   # The lint rules applied to this project can be customized in the

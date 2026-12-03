@@ -195,13 +195,21 @@ class _ReadingMomentDialogState extends State<ReadingMomentDialog>
           : '阅读纪念-${widget.moment.kind.name}-${widget.moment.earnedAt.millisecondsSinceEpoch}.png';
       if (share) {
         await LocalPlatform.shareImage(bytes, name);
+        if (mounted && LocalPlatform.desktop) {
+          showNovelFeedback(context, '图片已复制到剪贴板');
+        }
       } else {
-        await LocalPlatform.saveImageToGallery(
+        final saved = await LocalPlatform.saveImageToGallery(
           bytes,
           name,
           authorizationToken: authorizationToken,
         );
-        if (mounted) showNovelFeedback(context, '已保存到相册');
+        if (mounted && saved) {
+          showNovelFeedback(
+            context,
+            LocalPlatform.desktop ? '图片已保存' : '已保存到相册',
+          );
+        }
       }
     } catch (error) {
       if (mounted) {

@@ -34,13 +34,15 @@ class LinovelibCseResponse {
   bool get isChallenge => status == 'challenge';
 }
 
-/// Bridge to the native Android WebView runner for Linovelib's official Google CSE.
+/// Bridge to the native WebView runner for Linovelib's official Google CSE.
 abstract final class LinovelibCse {
   static const _channel = MethodChannel('org.mewx.wenku8/linovelib_cse');
   static const cx = '649de34f5e63448cb';
 
   static bool get supported =>
-      !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
+      !kIsWeb &&
+      (defaultTargetPlatform == TargetPlatform.android ||
+          defaultTargetPlatform == TargetPlatform.linux);
 
   static Uri uri(String query, {int page = 1}) {
     final trimmed = query.trim();
@@ -73,10 +75,15 @@ abstract final class LinovelibCse {
     if (!supported) {
       return const LinovelibCseResponse(status: 'unsupported');
     }
-    final raw = await _channel.invokeMapMethod<Object?, Object?>('fetch', {
-      'query': query,
-      'page': page,
-    });
+    final Map<Object?, Object?>? raw;
+    try {
+      raw = await _channel.invokeMapMethod<Object?, Object?>('fetch', {
+        'query': query,
+        'page': page,
+      });
+    } on MissingPluginException {
+      return const LinovelibCseResponse(status: 'unsupported');
+    }
     if (raw == null) {
       return const LinovelibCseResponse(status: 'error');
     }
@@ -102,6 +109,12 @@ abstract final class LinovelibCse {
 
   static Future<int?> openInteractive(String query) async {
     if (!supported) return null;
-    return _channel.invokeMethod<int>('openInteractive', {'query': query});
+    try {
+      return await _channel.invokeMethod<int>('openInteractive', {
+        'query': query,
+      });
+    } on MissingPluginException {
+      return null;
+    }
   }
 }

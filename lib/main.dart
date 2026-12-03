@@ -43,6 +43,7 @@ import 'publication_catalog.dart';
 import 'lan_reading_sync.dart';
 import 'lan_handoff_widgets.dart';
 import 'continue_reading_state.dart';
+import 'desktop_window_bar.dart';
 import 'reader_handoff_navigation.dart';
 import 'reader_appearance.dart';
 import 'reader_illustrations.dart';
@@ -799,7 +800,7 @@ class _NovelAppState extends State<NovelApp> with WidgetsBindingObserver {
                                         onContinueSync: _continueSyncedBook,
                                         reduceMotion: state.effectiveReduceMotion,
                                         noticeWrapper: _nearbyNotice,
-                                        child: child!,
+                                        child: DesktopWindowFrame(child: child!),
                                       ),
                                     ),
                                   ),

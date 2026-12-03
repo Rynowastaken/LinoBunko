@@ -871,7 +871,12 @@ class _ReaderIllustrationGalleryState extends State<ReaderIllustrationGallery> {
         '${widget.fileNamePrefix}-${page + 1}',
         authorizationToken: authorizationToken,
       );
-      if (mounted && saved) showNovelFeedback(context, '已保存到相册');
+      if (mounted && saved) {
+        showNovelFeedback(
+          context,
+          LocalPlatform.desktop ? '图片已保存' : '已保存到相册',
+        );
+      }
     } catch (error) {
       if (mounted) {
         showNovelFeedback(context, gallerySaveFailureMessage(error));

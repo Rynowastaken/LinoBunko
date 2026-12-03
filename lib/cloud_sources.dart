@@ -7,7 +7,9 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:xml/xml.dart';
 import 'package:crypto/crypto.dart';
+import 'package:path_provider/path_provider.dart';
 import 'book_import_limits.dart';
+import 'local_platform.dart';
 part 'cloud_s3.dart';
 
 enum CloudSourceKind {
@@ -143,9 +145,46 @@ class AndroidCloudConfigStorage implements CloudConfigStorage {
       channel.invokeMethod<void>('write', value);
 }
 
+class DesktopCloudConfigStorage implements CloudConfigStorage {
+  Future<File> _file() async {
+    final support = await getApplicationSupportDirectory();
+    await support.create(recursive: true);
+    return File('${support.path}/cloud-sources.json');
+  }
+
+  @override
+  Future<String?> read() async {
+    final file = await _file();
+    if (!await file.exists()) return null;
+    final text = await file.readAsString();
+    return text.isEmpty ? null : text;
+  }
+
+  @override
+  Future<void> write(String? value) async {
+    final file = await _file();
+    if (value == null) {
+      if (await file.exists()) await file.delete();
+      return;
+    }
+    final tmp = File('${file.path}.tmp');
+    await tmp.writeAsString(value, flush: true);
+    if (!Platform.isWindows) {
+      try {
+        await Process.run('chmod', ['600', tmp.path]);
+      } catch (_) {}
+    }
+    await tmp.rename(file.path);
+  }
+}
+
 class CloudSourceSettings extends ChangeNotifier {
   CloudSourceSettings({CloudConfigStorage? storage})
-    : storage = storage ?? AndroidCloudConfigStorage();
+    : storage =
+          storage ??
+          (LocalPlatform.desktop
+              ? DesktopCloudConfigStorage()
+              : AndroidCloudConfigStorage());
   final CloudConfigStorage storage;
   final Map<CloudSourceKind, CloudSourceConfig> _configs = {};
   S3SyncConnection? _s3Sync;

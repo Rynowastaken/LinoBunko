@@ -5,6 +5,9 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 
+import 'desktop_window_bar.dart';
+import 'local_platform.dart';
+
 typedef WindowInsetProbe = Future<Object?> Function();
 
 /// Correct only the independently confirmed API 35 caption-rectangle defect.
@@ -127,12 +130,16 @@ class _AppWindowInsetsState extends State<AppWindowInsets>
   Widget build(BuildContext context) {
     final media = MediaQuery.of(context);
     final correction = _correction;
-    final top = correction != null && correction.matches(_view!.physicalSize)
+    final correctedTop =
+        correction != null && correction.matches(_view!.physicalSize)
         ? math.min(
             media.viewPadding.top,
             correction.top / media.devicePixelRatio,
           )
         : media.viewPadding.top;
+    final top = LocalPlatform.desktop
+        ? math.max(correctedTop, DesktopWindowBar.height)
+        : correctedTop;
     final data = top == media.viewPadding.top
         ? media
         : media.copyWith(

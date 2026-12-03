@@ -1392,6 +1392,20 @@ class _ReaderToolsState extends State<ReaderTools>
       ),
     if (category == 'font')
       _adjustment(
+        ReaderChoicePicker<ReaderContentScript>(
+          name: 'reader-content-script',
+          label: '正文简繁',
+          value: _readerPreferences.contentScript,
+          options: {
+            for (final script in ReaderContentScript.values)
+              script: script.label,
+          },
+          onChanged: (script) =>
+              _preferences(_readerPreferences.copyWith(contentScript: script)),
+        ),
+      ),
+    if (category == 'font')
+      _adjustment(
         LanguageSettingMenu(
           key: const ValueKey('reader-language'),
           state: widget.state,

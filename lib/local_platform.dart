@@ -15,12 +15,17 @@ abstract final class LocalPlatform {
   static bool get ios => !kIsWeb && defaultTargetPlatform == TargetPlatform.iOS;
   // Flutter-OH adds this enum value; the stable Android/iOS SDK does not.
   static bool get harmony => !kIsWeb && defaultTargetPlatform.name == 'ohos';
+  static bool get linux =>
+      !kIsWeb && defaultTargetPlatform == TargetPlatform.linux;
+  static bool get windows =>
+      !kIsWeb && defaultTargetPlatform == TargetPlatform.windows;
+  static bool get desktop => linux || windows;
   static bool get website => ios || harmony;
   static bool get readerAppearance => android || ios || harmony;
   static bool get listening => android || ios || harmony;
-  static bool get nearbyReading => android || ios || harmony;
-  static bool get fileActions => android || ios || harmony;
-  static bool get storageDiagnostics => android || ios || harmony;
+  static bool get nearbyReading => android || ios || harmony || desktop;
+  static bool get fileActions => android || ios || harmony || desktop;
+  static bool get storageDiagnostics => android || ios || harmony || desktop;
   static bool get volumePaging => android || harmony;
   static Future<bool> exportBackup(String text, String name) async =>
       await channel.invokeMethod<bool>('exportBackup', {
@@ -49,18 +54,16 @@ abstract final class LocalPlatform {
 
   /// Saves app-rendered PNG bytes to Photos/Gallery, never a file picker.
   /// Harmony receives its one-use authorization from GallerySaveButton.
-  static Future<void> saveImageToGallery(
+  static Future<bool> saveImageToGallery(
     Uint8List bytes,
     String name, {
     String? authorizationToken,
-  }) async {
-    await _saveGalleryImage(
-      'saveImageToGallery',
-      bytes,
-      name,
-      authorizationToken: authorizationToken,
-    );
-  }
+  }) => _saveGalleryImage(
+    'saveImageToGallery',
+    bytes,
+    name,
+    authorizationToken: authorizationToken,
+  );
 
   /// Compatibility entry for image callers; backups keep exportBackup.
   static Future<bool> exportImage(
@@ -86,7 +89,12 @@ abstract final class LocalPlatform {
       'authorizationToken': ?authorizationToken,
     });
     if (saved != true) {
-      throw PlatformException(code: 'gallery_save', message: '图片未保存到相册，请重试');
+      // Desktop returns false when the user cancels the native Save dialog.
+      if (desktop && saved == false) return false;
+      throw PlatformException(
+        code: 'gallery_save',
+        message: desktop ? '图片未能保存，请重试' : '图片未保存到相册，请重试',
+      );
     }
     return true;
   }

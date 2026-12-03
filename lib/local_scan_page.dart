@@ -36,7 +36,8 @@ class _LocalScanPageState extends State<LocalScanPage> {
   String? _error;
   late final _formatLabels = {
     for (final entry in bookFormatLabels.entries)
-      if (!(LocalPlatform.ios || LocalPlatform.harmony) || entry.key != 'doc')
+      if (!(LocalPlatform.ios || LocalPlatform.harmony || LocalPlatform.desktop) ||
+          entry.key != 'doc')
         entry.key: entry.value,
   };
   late Set<String> _formats = _formatLabels.keys.toSet();
@@ -213,6 +214,8 @@ class _LocalScanPageState extends State<LocalScanPage> {
                             ? '扫描应用文档，或在“文件”中选择 iCloud Drive、其他文件 App 的文件夹。先查找候选文件，再由你勾选导入。'
                             : LocalPlatform.harmony
                             ? '扫描应用文档，或选择系统文件管理中的文件夹。先查找候选文件，再由你勾选导入；不会读取其他应用的私有目录。'
+                            : LocalPlatform.desktop
+                            ? '选择本地文件夹，先查找候选文件，再由你勾选导入。'
                             : '先扫描候选文件，再由你勾选导入。全部扫描需要共享存储访问权限，不扫描其他 App 的私有目录。',
                         style: const TextStyle(height: 1.6),
                       ),
@@ -221,15 +224,17 @@ class _LocalScanPageState extends State<LocalScanPage> {
                           padding: EdgeInsets.only(top: 10),
                           child: AppText('文件夹权限已失效，请重新选择。'),
                         ),
-                      const SizedBox(height: 18),
-                      GlassPillButton(
-                        key: const ValueKey('scan-all-storage'),
-                        icon: CupertinoIcons.search,
-                        label: LocalPlatform.ios || LocalPlatform.harmony
-                            ? '扫描应用文档'
-                            : '全部扫描',
-                        onPressed: canScan ? _all : null,
-                      ),
+                      if (!LocalPlatform.desktop) ...[
+                        const SizedBox(height: 18),
+                        GlassPillButton(
+                          key: const ValueKey('scan-all-storage'),
+                          icon: CupertinoIcons.search,
+                          label: LocalPlatform.ios || LocalPlatform.harmony
+                              ? '扫描应用文档'
+                              : '全部扫描',
+                          onPressed: canScan ? _all : null,
+                        ),
+                      ],
                       const SizedBox(height: 10),
                       GlassPillButton(
                         key: const ValueKey('scan-select-folder'),

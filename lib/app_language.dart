@@ -79,8 +79,8 @@ abstract final class ChineseText {
     List<String> paragraphs,
     Locale locale,
   ) async {
+    await prepare();
     final region = chineseLocale(locale).countryCode!;
-    if (region == 'CN') return paragraphs;
     final job = (paragraphs: paragraphs, region: region, lexicons: _lexicons);
     if (paragraphs.fold<int>(0, (sum, p) => sum + p.length) > 32 * 1024) {
       return compute(_readerParagraphs, job);
@@ -92,6 +92,8 @@ abstract final class ChineseText {
     const names = [
       'STCharacters',
       'STPhrases',
+      'TSCharacters',
+      'TSPhrases',
       'TWVariants',
       'HKVariants',
       'TWPhrasesIT',
@@ -109,18 +111,33 @@ abstract final class ChineseText {
   static String traditionalVariant(String source) =>
       convert(source, const Locale('zh', 'TW'));
 
+  static String simplifiedVariant(String source) =>
+      convert(source, const Locale('zh', 'CN'), reader: true);
+
   static String convert(String source, Locale locale, {bool reader = false}) {
     final region = chineseLocale(locale).countryCode!;
-    if (region == 'CN' || source.isEmpty || _lexicons.isEmpty) return source;
+    if (!reader && region == 'CN' || source.isEmpty || _lexicons.isEmpty) {
+      return source;
+    }
     final key = (region, reader, source);
     final hit = _cache.remove(key);
     if (hit != null) {
       _cache[key] = hit;
       return hit;
     }
-    var text = _lexicons['standard']!.convert(source, preserveOffsets: reader);
-    if (region == 'TW' && !reader) text = _lexicons['phrases']!.convert(text);
-    text = _lexicons[region]!.convert(text, preserveOffsets: reader);
+    final String text;
+    if (region == 'CN') {
+      text = _lexicons['simplified']!.convert(source, preserveOffsets: true);
+    } else {
+      var converted = _lexicons['standard']!.convert(
+        source,
+        preserveOffsets: reader,
+      );
+      if (region == 'TW' && !reader) {
+        converted = _lexicons['phrases']!.convert(converted);
+      }
+      text = _lexicons[region]!.convert(converted, preserveOffsets: reader);
+    }
     if (source.length < 8192) {
       _cache[key] = text;
       _cacheUnits += source.length + text.length;
@@ -142,6 +159,8 @@ List<String> _readerParagraphs(
             text.trimLeft().startsWith('<!--image-->') ||
             job.lexicons.isEmpty
         ? text
+        : job.region == 'CN'
+        ? job.lexicons['simplified']!.convert(text, preserveOffsets: true)
         : job.lexicons[job.region]!.convert(
             job.lexicons['standard']!.convert(text, preserveOffsets: true),
             preserveOffsets: true,
@@ -230,6 +249,7 @@ Map<String, _Lexicon> _readLexicons(Map<String, String> sources) {
 
   return {
     'standard': _Lexicon(read(['STPhrases', 'STCharacters'])),
+    'simplified': _Lexicon(read(['TSPhrases', 'TSCharacters'])),
     'TW': _Lexicon(read(['TWVariants'])),
     'HK': _Lexicon(read(['HKVariants'])),
     'phrases': _Lexicon(

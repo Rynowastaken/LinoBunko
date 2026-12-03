@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 import 'package:flutter/services.dart';
 import 'package:path_provider/path_provider.dart';
@@ -186,10 +187,14 @@ class BookDocuments {
   }
 
   Future<BookOpenRequest?> pendingOpen() async {
-    final value = await channel.invokeMapMethod<String, dynamic>(
-      'pendingBookOpen',
-    );
-    return value == null ? null : BookOpenRequest.fromMap(value);
+    try {
+      final value = await channel.invokeMapMethod<String, dynamic>(
+        'pendingBookOpen',
+      );
+      return value == null ? null : BookOpenRequest.fromMap(value);
+    } on MissingPluginException {
+      return null;
+    }
   }
 
   Future<BookDocumentSelection> resolveOpen(
@@ -253,22 +258,117 @@ class BookDocuments {
     ];
   }
 
+  static const Set<String> _defaultDesktopFormats = {
+    'epub',
+    'txt',
+    'kindle',
+    'pdf',
+    'fb2',
+    'docx',
+    'rtf',
+    'html',
+    'markdown',
+    'zip',
+  };
+
+  Future<File> _desktopScanFile() async {
+    final support = await getApplicationSupportDirectory();
+    await support.create(recursive: true);
+    return File('${support.path}/desktop-scan.json');
+  }
+
+  Future<Map<String, dynamic>> _readDesktopScanState() async {
+    final file = await _desktopScanFile();
+    if (!await file.exists()) return {};
+    try {
+      final raw = await file.readAsString();
+      if (raw.isEmpty) return {};
+      final decoded = jsonDecode(raw);
+      return decoded is Map ? Map<String, dynamic>.from(decoded) : {};
+    } catch (_) {
+      return {};
+    }
+  }
+
+  Future<void> _writeDesktopScanState(Map<String, dynamic> state) async {
+    final file = await _desktopScanFile();
+    final tmp = File('${file.path}.tmp');
+    await tmp.writeAsString(jsonEncode(state), flush: true);
+    await tmp.rename(file.path);
+  }
+
+  static Set<String> _desktopFormatsFromState(Map<String, dynamic> state) {
+    final raw = state['formats'];
+    if (raw is! List) return Set<String>.from(_defaultDesktopFormats);
+    return raw
+        .whereType<String>()
+        .where(_defaultDesktopFormats.contains)
+        .toSet();
+  }
+
   Future<BookScanFolder?> scanFolderInfo() async {
-    final value = await channel.invokeMapMethod<String, dynamic>(
-      'scanFolderInfo',
-    );
-    return value == null ? null : BookScanFolder.fromMap(value);
+    if (LocalPlatform.desktop) {
+      final state = await _readDesktopScanState();
+      final path = state['path'];
+      final name = state['name'];
+      if (path is! String || path.isEmpty || name is! String || name.isEmpty) {
+        return null;
+      }
+      final readable = await Directory(path).exists();
+      return BookScanFolder(
+        name: name,
+        automatic: state['automatic'] == true,
+        readable: readable,
+      );
+    }
+    try {
+      final value = await channel.invokeMapMethod<String, dynamic>(
+        'scanFolderInfo',
+      );
+      return value == null ? null : BookScanFolder.fromMap(value);
+    } on MissingPluginException {
+      return null;
+    }
   }
 
   Future<BookScanFolder?> selectScanFolder() async {
+    if (LocalPlatform.desktop) {
+      final picked = await channel.invokeMapMethod<String, dynamic>(
+        'pickDirectory',
+      );
+      if (picked == null) return null;
+      final path = picked['path'] as String?;
+      final name = picked['name'] as String?;
+      if (path == null || path.isEmpty || name == null || name.isEmpty) {
+        return null;
+      }
+      final state = await _readDesktopScanState();
+      state['path'] = path;
+      state['name'] = name;
+      state['imported'] = <String, String>{};
+      await _writeDesktopScanState(state);
+      return BookScanFolder(
+        name: name,
+        automatic: state['automatic'] == true,
+        readable: true,
+      );
+    }
     final value = await channel.invokeMapMethod<String, dynamic>(
       'selectScanFolder',
     );
     return value == null ? null : BookScanFolder.fromMap(value);
   }
 
-  Future<void> setScanAutomatic(bool value) =>
-      channel.invokeMethod<void>('setScanAutomatic', {'value': value});
+  Future<void> setScanAutomatic(bool value) async {
+    if (LocalPlatform.desktop) {
+      final state = await _readDesktopScanState();
+      state['automatic'] = value;
+      await _writeDesktopScanState(state);
+      return;
+    }
+    await channel.invokeMethod<void>('setScanAutomatic', {'value': value});
+  }
+
   Future<BookScanFolder?> selectAllScan() async {
     final value = await channel.invokeMapMethod<String, dynamic>(
       'selectAllScan',
@@ -276,20 +376,119 @@ class BookDocuments {
     return value == null ? null : BookScanFolder.fromMap(value);
   }
 
-  Future<void> disconnectScanFolder() =>
-      channel.invokeMethod<void>('disconnectScanFolder');
-  Future<Set<String>> scanFormats() async {
-    final extensions = await channel.invokeListMethod<String>('scanFormats');
-    return extensions == null
-        ? bookFormatLabels.keys.toSet()
-        : extensions.map((e) => bookFormatKey('book.$e')).toSet();
+  Future<void> disconnectScanFolder() async {
+    if (LocalPlatform.desktop) {
+      final state = await _readDesktopScanState();
+      state.remove('path');
+      state.remove('name');
+      state.remove('imported');
+      state['automatic'] = false;
+      await _writeDesktopScanState(state);
+      return;
+    }
+    await channel.invokeMethod<void>('disconnectScanFolder');
   }
 
-  Future<void> setScanFormats(Set<String> formats) =>
-      channel.invokeMethod<void>('setScanFormats', {
-        'extensions': bookFormatExtensions(formats).toList(),
-      });
+  Future<Set<String>> scanFormats() async {
+    if (LocalPlatform.desktop) {
+      final state = await _readDesktopScanState();
+      return _desktopFormatsFromState(state);
+    }
+    try {
+      final extensions = await channel.invokeListMethod<String>('scanFormats');
+      return extensions == null
+          ? bookFormatLabels.keys.toSet()
+          : extensions.map((e) => bookFormatKey('book.$e')).toSet();
+    } on MissingPluginException {
+      return bookFormatLabels.keys.toSet();
+    }
+  }
+
+  Future<void> setScanFormats(Set<String> formats) async {
+    if (LocalPlatform.desktop) {
+      final state = await _readDesktopScanState();
+      state['formats'] = formats
+          .where(_defaultDesktopFormats.contains)
+          .toList(growable: false);
+      await _writeDesktopScanState(state);
+      return;
+    }
+    await channel.invokeMethod<void>('setScanFormats', {
+      'extensions': bookFormatExtensions(formats).toList(),
+    });
+  }
+
   Future<BookScanSnapshot> scanBooks() async {
+    if (LocalPlatform.desktop) {
+      final state = await _readDesktopScanState();
+      final rootPath = state['path'];
+      if (rootPath is! String || rootPath.isEmpty) {
+        throw const FormatException('请先选择要扫描的文件夹');
+      }
+      final root = Directory(rootPath);
+      if (!await root.exists()) {
+        throw const FormatException('文件夹不存在或权限已失效，请重新选择');
+      }
+      final extensions = bookFormatExtensions(_desktopFormatsFromState(state))
+          .map((e) => e.toLowerCase())
+          .toSet();
+      final importedRaw = state['imported'];
+      final imported = importedRaw is Map
+          ? Map<String, dynamic>.from(importedRaw)
+          : <String, dynamic>{};
+
+      final books = <BookScanEntry>[];
+      final details = <String, ({int? size, String folder})>{};
+      final warnings = <String>[];
+      var total = 0, unchanged = 0;
+
+      await for (final entity in root.list(
+        recursive: true,
+        followLinks: false,
+      )) {
+        if (entity is! File) continue;
+        final full = entity.path;
+        final sep = Platform.pathSeparator;
+        final name = full.split(sep).last;
+        if (name.startsWith('.')) continue;
+        final dot = name.lastIndexOf('.');
+        if (dot < 0) continue;
+        final ext = name.substring(dot + 1).toLowerCase();
+        if (!extensions.contains(ext)) continue;
+
+        final stat = await entity.stat();
+        if (stat.size <= 0 || stat.size > localBookByteLimit(name)) {
+          if (stat.size > localBookByteLimit(name) && warnings.length < 8) {
+            warnings.add('$name: ${localBookSizeMessage(name)}');
+          }
+          continue;
+        }
+        total++;
+        final sig = '${stat.size}:${stat.modified.millisecondsSinceEpoch}';
+        if (imported[full] == sig) {
+          unchanged++;
+          continue;
+        }
+        var relFolder = '';
+        if (full.startsWith(rootPath)) {
+          var sub = full.substring(rootPath.length);
+          if (sub.startsWith(sep)) sub = sub.substring(1);
+          final idx = sub.lastIndexOf(sep);
+          if (idx > 0) relFolder = sub.substring(0, idx);
+        }
+        books.add((token: full, name: name));
+        details[full] = (size: stat.size, folder: relFolder);
+        if (books.length >= 2000) break;
+      }
+      books.sort((a, b) => a.name.compareTo(b.name));
+      return BookScanSnapshot(
+        books: books,
+        total: total,
+        unchanged: unchanged,
+        warnings: warnings,
+        details: details,
+      );
+    }
     final value = (await channel.invokeMapMethod<String, dynamic>(
       'scanBooks',
     ))!;
@@ -312,6 +511,10 @@ class BookDocuments {
   }
 
   Future<BookDocumentSelection> stageScanBook(String token) async {
+    if (LocalPlatform.desktop) {
+      final name = token.split(Platform.pathSeparator).last;
+      return BookDocumentSelection(name: name, path: token);
+    }
     final value = (await channel.invokeMapMethod<String, dynamic>(
       'stageScanBook',
       {'token': token},
@@ -322,12 +525,40 @@ class BookDocuments {
     );
   }
 
-  Future<BookDocumentSelection> linkScanBook(String token) async =>
-      BookDocumentSelection.fromMap(
-        (await channel.invokeMapMethod<String, dynamic>('linkScanBook', {
-          'token': token,
-        }))!,
-      );
+  Future<BookDocumentSelection> linkScanBook(String token) async {
+    if (LocalPlatform.desktop) {
+      final name = token.split(Platform.pathSeparator).last;
+      return BookDocumentSelection.linked(name: name, reference: token);
+    }
+    return BookDocumentSelection.fromMap(
+      (await channel.invokeMapMethod<String, dynamic>('linkScanBook', {
+        'token': token,
+      }))!,
+    );
+  }
+
+  Future<void> markScanBook(String token) async {
+    if (LocalPlatform.desktop) {
+      final file = File(token);
+      if (!await file.exists()) return;
+      final stat = await file.stat();
+      final state = await _readDesktopScanState();
+      final importedRaw = state['imported'];
+      final imported = importedRaw is Map
+          ? Map<String, dynamic>.from(importedRaw)
+          : <String, dynamic>{};
+      imported[token] = '${stat.size}:${stat.modified.millisecondsSinceEpoch}';
+      state['imported'] = imported;
+      await _writeDesktopScanState(state);
+      return;
+    }
+    await channel.invokeMethod<void>('markScanBook', {'token': token});
+  }
+
+  Future<void> finishBookScan() async {
+    if (LocalPlatform.desktop) return;
+    await channel.invokeMethod<void>('finishBookScan');
+  }
 
   Future<BookDocumentSelection?> pickTextReference() async {
     final value = await channel.invokeMapMethod<String, dynamic>(
@@ -345,10 +576,6 @@ class BookDocuments {
 
   Future<String> stagedTextReference(String path) async => (await channel
       .invokeMethod<String>('stagedTextReference', {'path': path}))!;
-
-  Future<void> markScanBook(String token) =>
-      channel.invokeMethod<void>('markScanBook', {'token': token});
-  Future<void> finishBookScan() => channel.invokeMethod<void>('finishBookScan');
   Future<({String name, String path})?> pickBook() async {
     final value = await channel.invokeMapMethod<String, dynamic>('pickBook');
     return value == null
@@ -430,6 +657,8 @@ class BookDocuments {
               .toSet()
               .toList(),
       });
+    } on MissingPluginException {
+      // Hosts without deferred staging do not retain copies to release.
     } catch (error, stack) {
       failure ??= error;
       failureStack ??= stack;
@@ -453,7 +682,10 @@ class BookDocuments {
             r'\.(zip|html?|xhtml|md|markdown|fb2|docx|rtf|mobi|azw|azw3|prc|pdf)$',
             caseSensitive: false,
           ).hasMatch(book.name) &&
-          (_preparer != null || Platform.isIOS || LocalPlatform.harmony);
+          (_preparer != null ||
+              Platform.isIOS ||
+              LocalPlatform.harmony ||
+              LocalPlatform.desktop);
       BookDocumentSelection? working;
       try {
         if (portableFormat && book.reference != null) {

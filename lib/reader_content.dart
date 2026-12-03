@@ -108,8 +108,8 @@ class ReaderContent {
   List<String> get illustrations => _imageLists[this] ??= List.unmodifiable([
     for (final index in order) ?readerIllustrationUrl(paragraphs[index]),
   ]);
-  ReaderContent localized(Locale locale) {
-    if (chineseLocale(locale).countryCode == 'CN') return this;
+  ReaderContent localized(Locale? locale) {
+    if (locale == null) return this;
     return ReaderContent(
       List.unmodifiable([
         for (final (index, text) in paragraphs.indexed)
@@ -146,8 +146,8 @@ class ReaderContent {
     );
   }
 
-  Future<ReaderContent> localizedAsync(Locale locale) async {
-    if (chineseLocale(locale).countryCode == 'CN') return this;
+  Future<ReaderContent> localizedAsync(Locale? locale) async {
+    if (locale == null) return this;
     // A Chinese UI preference must not rewrite Japanese kanji in bilingual books.
     final eligible = [
       for (var i = 0; i < paragraphs.length; i++)

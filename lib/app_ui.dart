@@ -153,6 +153,9 @@ ThemeData novelTheme(
       scaffoldBackgroundColor: scheme.surface,
     ),
     splashFactory: InkRipple.splashFactory,
+    hoverColor: scheme.onSurface.withValues(alpha: dark ? .032 : .024),
+    focusColor: scheme.onSurface.withValues(alpha: dark ? .048 : .036),
+    highlightColor: Colors.transparent,
     textTheme: ThemeData(brightness: brightness).textTheme.apply(
       fontFamily: fontFamily,
       bodyColor: scheme.onSurface,
@@ -181,6 +184,29 @@ ThemeData novelTheme(
       actionTextColor: scheme.onInverseSurface,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(ArchiveDesign.panelRadius),
+      ),
+    ),
+    tooltipTheme: TooltipThemeData(
+      waitDuration: const Duration(milliseconds: 500),
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+      textStyle: TextStyle(
+        color: scheme.onSurface,
+        fontSize: 12,
+        height: 1.3,
+        fontWeight: FontWeight.w500,
+      ),
+      decoration: BoxDecoration(
+        color: original
+            ? (dark ? ArchiveDesign.darkRaisedHigh : ArchiveDesign.surface)
+                  .withValues(alpha: .94)
+            : scheme.surfaceContainerHigh.withValues(alpha: .94),
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(
+          color: (original
+                  ? (dark ? ArchiveDesign.darkOutline : hairline)
+                  : scheme.outlineVariant)
+              .withValues(alpha: .85),
+        ),
       ),
     ),
   );
@@ -1391,11 +1417,27 @@ class ContentPanel extends StatefulWidget {
 
 class _ContentPanelState extends State<ContentPanel> {
   bool _pressed = false;
+  bool _hovered = false;
   int _iconActivation = 0;
 
   @override
   Widget build(BuildContext context) {
     final reduceMotion = MediaQuery.disableAnimationsOf(context);
+    final theme = Theme.of(context);
+    final dark = theme.brightness == Brightness.dark;
+    final baseBg = widget.backgroundColor ?? theme.colorScheme.surface;
+    final fill = widget.onTap != null && _hovered && !_pressed
+        ? Color.alphaBlend(
+            theme.colorScheme.onSurface.withValues(alpha: dark ? .032 : .024),
+            baseBg,
+          )
+        : baseBg;
+    final border = widget.onTap != null && _hovered && !_pressed
+        ? Color.alphaBlend(
+            theme.colorScheme.onSurface.withValues(alpha: dark ? .12 : .09),
+            theme.dividerColor,
+          )
+        : theme.dividerColor;
     return AnimatedScale(
       scale: _pressed && !reduceMotion ? .975 : 1,
       duration: reduceMotion
@@ -1405,10 +1447,10 @@ class _ContentPanelState extends State<ContentPanel> {
           : NovelMotion.enter,
       curve: NovelMotion.settle,
       child: Material(
-        color: widget.backgroundColor ?? Theme.of(context).colorScheme.surface,
+        color: fill,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(widget.radius),
-          side: BorderSide(color: Theme.of(context).dividerColor, width: .7),
+          side: BorderSide(color: border, width: .7),
         ),
         clipBehavior: Clip.antiAlias,
         child: InkWell(
@@ -1420,11 +1462,18 @@ class _ContentPanelState extends State<ContentPanel> {
                   setState(() => _iconActivation++);
                   widget.onTap!();
                 },
+          onHover: widget.onTap == null
+              ? null
+              : (hovered) => setState(() => _hovered = hovered),
           onHighlightChanged: widget.onTap == null
               ? null
               : (pressed) => setState(() => _pressed = pressed),
           splashFactory: NoSplash.splashFactory,
+          splashColor: Colors.transparent,
           highlightColor: Colors.transparent,
+          hoverColor: Colors.transparent,
+          focusColor: Colors.transparent,
+          borderRadius: BorderRadius.circular(widget.radius),
           child: ArchiveIconContact(
             pressed: _pressed,
             activation: _iconActivation,
@@ -1445,12 +1494,16 @@ class JellyTapSurface extends StatefulWidget {
     required this.child,
     required this.onTap,
     this.haptic = HapticCue.action,
+    this.hoverRadius = ArchiveDesign.panelRadius,
+    this.hoverHighlight = true,
   });
 
   final Widget child;
   final Key? tapKey;
   final VoidCallback? onTap;
   final HapticCue? haptic;
+  final double hoverRadius;
+  final bool hoverHighlight;
 
   @override
   State<JellyTapSurface> createState() => _JellyTapSurfaceState();
@@ -1458,12 +1511,19 @@ class JellyTapSurface extends StatefulWidget {
 
 class _JellyTapSurfaceState extends State<JellyTapSurface> {
   bool _pressed = false;
+  bool _hovered = false;
   bool _cancelledPress = false;
   int _iconActivation = 0;
 
   @override
   Widget build(BuildContext context) {
     final reduceMotion = MediaQuery.disableAnimationsOf(context);
+    final theme = Theme.of(context);
+    final dark = theme.brightness == Brightness.dark;
+    final showWash =
+        widget.onTap != null && widget.hoverHighlight && _hovered && !_pressed;
+    final showOpacity =
+        widget.onTap != null && !widget.hoverHighlight && _hovered && !_pressed;
     return AnimatedScale(
       scale: _pressed && !reduceMotion ? .985 : 1,
       // A scroll winning the gesture is not a released tap. Do not leave a
@@ -1480,7 +1540,14 @@ class _JellyTapSurfaceState extends State<JellyTapSurface> {
           key: widget.tapKey,
           enableFeedback: false,
           splashFactory: NoSplash.splashFactory,
+          splashColor: Colors.transparent,
           highlightColor: Colors.transparent,
+          hoverColor: Colors.transparent,
+          focusColor: Colors.transparent,
+          borderRadius: BorderRadius.circular(widget.hoverRadius),
+          onHover: widget.onTap == null
+              ? null
+              : (hovered) => setState(() => _hovered = hovered),
           onTapCancel: widget.onTap == null
               ? null
               : () => _cancelledPress = true,
@@ -1497,10 +1564,31 @@ class _JellyTapSurfaceState extends State<JellyTapSurface> {
                   setState(() => _iconActivation++);
                   widget.onTap!();
                 },
-          child: ArchiveIconContact(
-            pressed: _pressed,
-            activation: _iconActivation,
-            child: widget.child,
+          child: AnimatedContainer(
+            duration: reduceMotion
+                ? Duration.zero
+                : const Duration(milliseconds: 140),
+            curve: Curves.easeOutCubic,
+            decoration: BoxDecoration(
+              color: showWash
+                  ? theme.colorScheme.onSurface.withValues(
+                      alpha: dark ? .038 : .028,
+                    )
+                  : Colors.transparent,
+              borderRadius: BorderRadius.circular(widget.hoverRadius),
+            ),
+            child: AnimatedOpacity(
+              opacity: showOpacity ? .76 : 1,
+              duration: reduceMotion
+                  ? Duration.zero
+                  : const Duration(milliseconds: 140),
+              curve: Curves.easeOutCubic,
+              child: ArchiveIconContact(
+                pressed: _pressed,
+                activation: _iconActivation,
+                child: widget.child,
+              ),
+            ),
           ),
         ),
       ),

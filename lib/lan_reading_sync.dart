@@ -6,11 +6,13 @@ import 'package:cryptography/cryptography.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
+import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'catalog.dart';
 import 'continue_reading_state.dart';
 import 'library_state.dart';
 import 'local_books.dart';
+import 'local_platform.dart';
 import 'lan_discovery.dart';
 import 'lan_pairing.dart';
 import 'lan_transfer_cipher.dart';
@@ -42,13 +44,51 @@ String _newLanKey() {
 class LanPairingStore {
   const LanPairingStore();
   static const channel = MethodChannel('org.mewx.wenku8/lan_reading_config');
+
+  Future<File> _desktopFile() async {
+    final support = await getApplicationSupportDirectory();
+    await support.create(recursive: true);
+    return File('${support.path}/lan-reading-config.json');
+  }
+
   Future<Map<String, dynamic>> read() async {
-    final text = await channel.invokeMethod<String>('read');
+    final String? text;
+    if (LocalPlatform.desktop) {
+      final file = await _desktopFile();
+      if (!await file.exists()) {
+        text = null;
+      } else {
+        final raw = await file.readAsString();
+        text = raw.isEmpty ? null : raw;
+      }
+    } else {
+      text = await channel.invokeMethod<String>('read');
+    }
     return text == null ? {} : Map<String, dynamic>.from(jsonDecode(text));
   }
 
-  Future<void> write(Map<String, dynamic> value) =>
-      channel.invokeMethod<void>('write', jsonEncode(value));
+  Future<void> write(Map<String, dynamic> value) async {
+    final text = jsonEncode(value);
+    if (LocalPlatform.desktop) {
+      if (text.length > 20000) {
+        throw PlatformException(
+          code: 'pairing_storage',
+          message: '本机配对配置无效，未更改已有连接',
+        );
+      }
+      final file = await _desktopFile();
+      final tmp = File('${file.path}.tmp');
+      await tmp.writeAsString(text, flush: true);
+      if (!Platform.isWindows) {
+        try {
+          await Process.run('chmod', ['600', tmp.path]);
+        } catch (_) {}
+      }
+      await tmp.rename(file.path);
+      return;
+    }
+    await channel.invokeMethod<void>('write', text);
+  }
 }
 
 class LanPeer {

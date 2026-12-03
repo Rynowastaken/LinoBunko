@@ -4,6 +4,8 @@ import 'dart:ui' show DisplayFeature, DisplayFeatureState, DisplayFeatureType;
 import 'package:flutter/material.dart';
 import 'package:flutter/semantics.dart';
 
+import 'local_platform.dart';
+
 /// One pagination width for both leaves, including off-centre hardware hinges.
 /// Rectangles are viewport-local; reading order is applied by ReaderBookSpread.
 class ReaderBookLayout {
@@ -17,8 +19,12 @@ class ReaderBookLayout {
   /// Japanese Bunkobon (A6: 105 mm × 148 mm) text-block proportions on tablets.
   static const double bunkobonAspectRatio = 105 / 148;
   static const double maxBunkobonWidth = 510;
+  static const double maxDesktopBunkobonWidth = 760;
   static const double maxBunkobonHeight =
       maxBunkobonWidth / bunkobonAspectRatio;
+
+  static double get _bunkobonWidthCap =>
+      LocalPlatform.desktop ? maxDesktopBunkobonWidth : maxBunkobonWidth;
 
   static bool isTabletViewport(Size size) => size.shortestSide >= 560;
 
@@ -29,6 +35,9 @@ class ReaderBookLayout {
     required double fontSize,
     required double lineHeight,
   }) {
+    if (LocalPlatform.desktop && isTabletViewport(screenSize)) {
+      return (fontSize: fontSize, lineHeight: lineHeight);
+    }
     if (isTabletViewport(screenSize)) {
       return (
         fontSize: (fontSize * .88).clamp(10.0, 27.0),
@@ -56,7 +65,7 @@ class ReaderBookLayout {
       return (left: leftMargin, right: rightMargin);
     }
     final available = screenSize.width - safe.horizontal;
-    final column = math.min(available, maxBunkobonWidth + 52);
+    final column = math.min(available, _bunkobonWidthCap + 52);
     final extra = math.max(0.0, available - column);
     final maxTotalMargin = math.max(0.0, column - 180);
     final total = leftMargin + rightMargin;
@@ -145,7 +154,7 @@ class ReaderBookLayout {
         math.min(area.width + margin * 2, area.height + 100) >= 580 &&
         area.height >= 500;
     Size bunkobonSize(double maxWidth, double maxHeight) {
-      var pageWidth = math.min(maxWidth, maxBunkobonWidth);
+      var pageWidth = math.min(maxWidth, _bunkobonWidthCap);
       var pageHeight = math.min(maxHeight, pageWidth / bunkobonAspectRatio);
       pageWidth = math.min(pageWidth, pageHeight * bunkobonAspectRatio);
       return Size(pageWidth, pageHeight);

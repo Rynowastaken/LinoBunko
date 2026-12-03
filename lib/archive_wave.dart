@@ -345,6 +345,7 @@ class _ArchiveFileCarouselState extends State<ArchiveFileCarousel>
                             // Opening from the cover, caption, or semantics
                             // uses the same committed-action feedback in _open.
                             haptic: null,
+                            hoverHighlight: false,
                             onTap: () => _open(_pose.focus.round()),
                             child: Padding(
                               padding: const EdgeInsets.symmetric(vertical: 8),

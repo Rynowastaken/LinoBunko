@@ -312,6 +312,7 @@ class RenderReaderVerticalText extends RenderBox
   late ReaderGlyphCache _cache;
   late bool _ownsCache;
   int _start = -1, _end = -1;
+  ReaderVerticalGlyph? _anchorGlyph;
   LayerLink? _startLink, _endLink;
   SelectionGeometry _geometry = const SelectionGeometry(
     status: SelectionStatus.none,
@@ -548,6 +549,7 @@ class RenderReaderVerticalText extends RenderBox
       _buildColumns();
       _buildTurnColumns();
       _start = _end = -1;
+      _anchorGlyph = null;
       _updateGeometry();
       markNeedsSemanticsUpdate();
     }
@@ -608,6 +610,26 @@ class RenderReaderVerticalText extends RenderBox
     return nearest;
   }
 
+  ReaderVerticalGlyph? _selectableGlyphAt(
+    Offset point, {
+    bool allowNearest = false,
+  }) {
+    final hitMargin = ((_style.fontSize ?? 19) * .35).clamp(4.0, 10.0);
+    ReaderVerticalGlyph? nearby;
+    var nearbyDistance = double.infinity;
+    for (final glyph in _page.glyphs) {
+      if (glyph.rect.contains(point)) return glyph;
+      if (!glyph.rect.inflate(hitMargin).contains(point)) continue;
+      final d = (glyph.rect.center - point).distanceSquared;
+      if (d < nearbyDistance) {
+        nearbyDistance = d;
+        nearby = glyph;
+      }
+    }
+    if (nearby != null || !allowNearest) return nearby;
+    return glyphAt(point);
+  }
+
   @override
   void paint(PaintingContext context, Offset offset) {
     final canvas = context.canvas;
@@ -661,9 +683,11 @@ class RenderReaderVerticalText extends RenderBox
           _picture(column, 0, (target) {
             final band = _speechBands[column.first.rect.center.dx];
             if (band != null) _speechStyle.paint(target, band, vertical: true);
-            for (final glyph in column) {
-              paintCurrent(target, glyph);
-            }
+            _paintGlyphSequence(
+              target,
+              column,
+              paintCurrent: paintCurrent,
+            );
             _paintOutlines(target, column);
           }),
         );
@@ -692,9 +716,11 @@ class RenderReaderVerticalText extends RenderBox
                 _speechStyle.paint(target, band.value, vertical: true);
               }
             }
-            for (final glyph in column.stable) {
-              paintCurrent(target, glyph);
-            }
+            _paintGlyphSequence(
+              target,
+              column.stable,
+              paintCurrent: paintCurrent,
+            );
             _paintOutlines(target, column.stable);
           }),
         );
@@ -703,9 +729,11 @@ class RenderReaderVerticalText extends RenderBox
         canvas.translate(0, 10 * (1 - progress));
         canvas.drawPicture(
           _picture(column, 1, (target) {
-            for (final glyph in column.current) {
-              paintCurrent(target, glyph);
-            }
+            _paintGlyphSequence(
+              target,
+              column.current,
+              paintCurrent: paintCurrent,
+            );
             _paintOutlines(target, column.current);
           }),
         );
@@ -723,9 +751,7 @@ class RenderReaderVerticalText extends RenderBox
                 _speechStyle.paint(target, band.value, vertical: true);
               }
             }
-            for (final glyph in column.previous) {
-              _paintGlyph(target, glyph, glyph.rect);
-            }
+            _paintGlyphSequence(target, column.previous);
             _paintOutlines(target, column.previous);
           }),
         );
@@ -738,9 +764,11 @@ class RenderReaderVerticalText extends RenderBox
           for (final band in _speechBands.values) {
             _speechStyle.paint(target, band, vertical: true);
           }
-          for (final glyph in _page.glyphs) {
-            paintCurrent(target, glyph);
-          }
+          _paintGlyphSequence(
+            target,
+            _page.glyphs,
+            paintCurrent: paintCurrent,
+          );
           _paintOutlines(target, _page.glyphs);
         }),
       );
@@ -765,11 +793,105 @@ class RenderReaderVerticalText extends RenderBox
     }
   }
 
-  void _paintGlyph(Canvas canvas, ReaderVerticalGlyph glyph, Rect rect) {
-    assert(() {
-      debugGlyphPaintCalls++;
-      return true;
-    }());
+  static const Set<String> _continuousDashChars = {'—', '―', '─', '━'};
+
+  static bool _isContinuousVerticalDash(ReaderVerticalGlyph glyph) =>
+      glyph.rotation != 0 &&
+      glyph.ruby.isEmpty &&
+      _continuousDashChars.contains(glyph.text);
+
+  static bool _joinsContinuousDashRun(
+    ReaderVerticalGlyph previous,
+    ReaderVerticalGlyph current,
+  ) =>
+      _isContinuousVerticalDash(previous) &&
+      _isContinuousVerticalDash(current) &&
+      previous.paragraph == current.paragraph &&
+      (previous.rect.left - current.rect.left).abs() <= .5 &&
+      previous.emphasis == current.emphasis &&
+      previous.opacity == current.opacity &&
+      (previous.rotation - current.rotation).abs() < .01 &&
+      current.rect.top >= previous.rect.top;
+
+  void _paintGlyphSequence(
+    Canvas canvas,
+    Iterable<ReaderVerticalGlyph> glyphs, {
+    void Function(Canvas, ReaderVerticalGlyph)? paintCurrent,
+  }) {
+    void paintSingle(ReaderVerticalGlyph glyph) {
+      if (paintCurrent != null) {
+        paintCurrent(canvas, glyph);
+      } else {
+        _paintGlyph(canvas, glyph, glyph.rect);
+      }
+    }
+
+    final run = <ReaderVerticalGlyph>[];
+    void flushRun() {
+      if (run.isEmpty) return;
+      if (run.length == 1) {
+        paintSingle(run.first);
+        run.clear();
+        return;
+      }
+      if (paintCurrent != null) {
+        final selected = _start >= 0 && _end >= 0 && _start != _end;
+        final first = math.min(_start, _end), last = math.max(_start, _end);
+        final tint = Paint()..color = _color;
+        final selectionTint = Paint()..color = _selectionColor ?? _color;
+        final match = _match;
+        for (final glyph in run) {
+          final inSelection =
+              selected && glyph.end > first && glyph.start < last;
+          if (inSelection ||
+              _highlight == glyph.paragraph ||
+              match != null &&
+                  match.paragraph == glyph.paragraph &&
+                  match.end > glyph.sourceStart &&
+                  match.start < glyph.sourceEnd) {
+            canvas.drawRRect(
+              RRect.fromRectAndRadius(
+                glyph.rect.inflate(1),
+                const Radius.circular(3),
+              ),
+              inSelection ? selectionTint : tint,
+            );
+          }
+        }
+      }
+      for (final glyph in run) {
+        assert(() {
+          debugGlyphPaintCalls++;
+          return true;
+        }());
+        _paintGlyphHighlight(canvas, glyph, glyph.rect);
+      }
+      _paintJoinedDashRunInk(canvas, run);
+      for (final glyph in run) {
+        _paintGlyphUnderlineAndRuby(canvas, glyph, glyph.rect);
+      }
+      run.clear();
+    }
+
+    for (final glyph in glyphs) {
+      if (_isContinuousVerticalDash(glyph)) {
+        if (run.isNotEmpty && !_joinsContinuousDashRun(run.last, glyph)) {
+          flushRun();
+        }
+        run.add(glyph);
+      } else {
+        flushRun();
+        paintSingle(glyph);
+      }
+    }
+    flushRun();
+  }
+
+  void _paintGlyphHighlight(
+    Canvas canvas,
+    ReaderVerticalGlyph glyph,
+    Rect rect,
+  ) {
     final mark = _mark(glyph, ReaderMarkStyle.highlight);
     if (mark != null) {
       canvas.drawRRect(
@@ -782,27 +904,43 @@ class RenderReaderVerticalText extends RenderBox
           ),
       );
     }
+  }
+
+  void _paintJoinedDashRunInk(
+    Canvas canvas,
+    List<ReaderVerticalGlyph> run,
+  ) {
+    final lead = run.first;
+    final tail = run.last;
     final painter = _cache.painter(
-      glyph.text,
+      lead.text,
       _style,
-      emphasis: glyph.emphasis,
-      opacity: glyph.opacity,
+      emphasis: lead.emphasis,
+      opacity: lead.opacity,
     );
-    var centre = rect.center;
-    if ('，。、'.contains(glyph.text)) {
-      centre += Offset(rect.width * .22, -rect.width * .22);
-    }
+    final edgeInset = math.min(2.0, lead.rect.width * 0.08);
+    final span = Rect.fromLTRB(
+      lead.rect.left,
+      lead.rect.top + edgeInset,
+      lead.rect.right,
+      tail.rect.bottom - edgeInset,
+    );
+    final coreWidth = math.max(1.0, painter.width * 0.5);
+    final stretch = math.max(1.0, span.height / coreWidth);
     canvas.save();
-    canvas.translate(centre.dx, centre.dy);
-    if (glyph.rotation != 0) canvas.rotate(glyph.rotation);
-    final available = glyph.rotation == 0 ? rect.width : rect.height;
-    final scale = math.min(
-      1.0,
-      available / painter.width.clamp(1, double.infinity),
-    );
-    if (scale != 1) canvas.scale(scale);
+    canvas.clipRect(span);
+    canvas.translate(span.center.dx, span.center.dy);
+    canvas.rotate(lead.rotation);
+    canvas.scale(stretch, 1.0);
     painter.paint(canvas, Offset(-painter.width / 2, -painter.height / 2));
     canvas.restore();
+  }
+
+  void _paintGlyphUnderlineAndRuby(
+    Canvas canvas,
+    ReaderVerticalGlyph glyph,
+    Rect rect,
+  ) {
     final underline = _mark(glyph, ReaderMarkStyle.underline);
     if (underline != null || _annotations == null && _isUnderlined(glyph)) {
       final color = underline?.color ?? ReaderMarkColor.ink;
@@ -836,6 +974,36 @@ class RenderReaderVerticalText extends RenderBox
         );
       }
     }
+  }
+
+  void _paintGlyph(Canvas canvas, ReaderVerticalGlyph glyph, Rect rect) {
+    assert(() {
+      debugGlyphPaintCalls++;
+      return true;
+    }());
+    _paintGlyphHighlight(canvas, glyph, rect);
+    final painter = _cache.painter(
+      glyph.text,
+      _style,
+      emphasis: glyph.emphasis,
+      opacity: glyph.opacity,
+    );
+    var centre = rect.center;
+    if ('，。、'.contains(glyph.text)) {
+      centre += Offset(rect.width * .22, -rect.width * .22);
+    }
+    canvas.save();
+    canvas.translate(centre.dx, centre.dy);
+    if (glyph.rotation != 0) canvas.rotate(glyph.rotation);
+    final available = glyph.rotation == 0 ? rect.width : rect.height;
+    final scale = math.min(
+      1.0,
+      available / painter.width.clamp(1, double.infinity),
+    );
+    if (scale != 1) canvas.scale(scale);
+    painter.paint(canvas, Offset(-painter.width / 2, -painter.height / 2));
+    canvas.restore();
+    _paintGlyphUnderlineAndRuby(canvas, glyph, rect);
   }
 
   ReaderVerticalGlyph? _glyphFor(int position, {bool end = false}) {
@@ -891,11 +1059,14 @@ class RenderReaderVerticalText extends RenderBox
     switch (event) {
       case ClearSelectionEvent():
         _start = _end = -1;
+        _anchorGlyph = null;
       case SelectAllSelectionEvent():
         _start = 0;
         _end = _page.text.length;
+        _anchorGlyph = null;
       case SelectWordSelectionEvent():
-        final glyph = glyphAt(globalToLocal(event.globalPosition));
+        _anchorGlyph = null;
+        final glyph = _selectableGlyphAt(globalToLocal(event.globalPosition));
         if (glyph == null) return SelectionResult.none;
         _start = glyph.start;
         _end = glyph.end;
@@ -907,16 +1078,50 @@ class RenderReaderVerticalText extends RenderBox
           }
         }
       case SelectionEdgeUpdateEvent():
-        final glyph = glyphAt(globalToLocal(event.globalPosition));
-        if (glyph == null) return SelectionResult.none;
+        final local = globalToLocal(event.globalPosition);
         if (event.type == SelectionEventType.startEdgeUpdate) {
-          _start = glyph.start;
-          if (_end < 0) _end = glyph.end;
+          final starting = _start < 0 || _end < 0 || _start == _end;
+          final glyph = _selectableGlyphAt(local, allowNearest: !starting);
+          if (glyph == null) {
+            if (starting) {
+              _anchorGlyph = null;
+              _start = _end = -1;
+            }
+            return SelectionResult.none;
+          }
+          if (starting) {
+            // Single clicks on desktop collapse start and end at the same point;
+            // keep _start == _end until the pointer moves onto another glyph.
+            _anchorGlyph = glyph;
+            _start = glyph.start;
+            _end = glyph.start;
+          } else {
+            _anchorGlyph = null;
+            _start = glyph.start;
+          }
+        } else if (_anchorGlyph != null) {
+          final anchor = _anchorGlyph!;
+          final glyph = _selectableGlyphAt(local, allowNearest: true);
+          if (glyph == null) return SelectionResult.none;
+          if (glyph.start == anchor.start) {
+            _start = anchor.start;
+            _end = anchor.start;
+          } else if (glyph.start > anchor.start) {
+            _start = anchor.start;
+            _end = glyph.end;
+          } else {
+            _start = anchor.end;
+            _end = glyph.start;
+          }
+        } else if (_start < 0 || _end < 0) {
+          return SelectionResult.none;
         } else {
+          final glyph = _selectableGlyphAt(local, allowNearest: true);
+          if (glyph == null) return SelectionResult.none;
           _end = glyph.end;
-          if (_start < 0) _start = glyph.start;
         }
       case GranularlyExtendSelectionEvent():
+        _anchorGlyph = null;
         final position = event.isEnd ? _end : _start;
         if (position >= 0) {
           final next = _selectionStep(position, event.forward);
@@ -927,6 +1132,7 @@ class RenderReaderVerticalText extends RenderBox
           }
         }
       case DirectionallyExtendSelectionEvent():
+        _anchorGlyph = null;
         final forward =
             event.direction == SelectionExtendDirection.forward ||
             event.direction == SelectionExtendDirection.nextLine;

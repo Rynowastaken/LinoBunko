@@ -21,6 +21,91 @@ String _verticalCluster(String source) => switch (source) {
   _ => source,
 };
 
+const Set<String> _extraRotatedVerticalChars = {
+  '─',
+  '━',
+  '┄',
+  '┅',
+  '┈',
+  '┉',
+  '‐',
+  '‑',
+  '‒',
+  '−',
+  '﹘',
+  '﹣',
+  '～',
+  '〰',
+  '〔',
+  '〕',
+  '〖',
+  '〗',
+  '〘',
+  '〙',
+  '〚',
+  '〛',
+  '［',
+  '］',
+  '｛',
+  '｝',
+  '｟',
+  '｠',
+  '«',
+  '»',
+  '‹',
+  '›',
+};
+
+const Set<String> _verticalDashPairChars = {
+  '—',
+  '―',
+  '─',
+  '━',
+  '┄',
+  '┅',
+  '┈',
+  '┉',
+  '–',
+  '－',
+  '﹣',
+  '﹘',
+  '‒',
+};
+
+const Set<String> _verticalSymmetricPairChars = {
+  '…',
+  '‥',
+  '〜',
+  '～',
+  '〰',
+};
+
+double _verticalRotation(
+  String display,
+  ReaderVerticalLatinOrientation latinOrientation,
+) {
+  final rotateLatin =
+      latinOrientation == ReaderVerticalLatinOrientation.rotated;
+  var rotation = RotationRules.getRotationAngle(
+    display,
+    CharacterClassifier.classify(display),
+    rotateLatin,
+  );
+  if (rotation != 0) return rotation;
+  if (_extraRotatedVerticalChars.contains(display)) return math.pi / 2;
+  if (display.runes.length > 1) {
+    final base = String.fromCharCode(display.runes.first);
+    rotation = RotationRules.getRotationAngle(
+      base,
+      CharacterClassifier.classify(base),
+      rotateLatin,
+    );
+    if (rotation != 0) return rotation;
+    if (_extraRotatedVerticalChars.contains(base)) return math.pi / 2;
+  }
+  return 0.0;
+}
+
 class ReaderTextAnchor {
   const ReaderTextAnchor(this.paragraph, this.offset);
   final int paragraph, offset;
@@ -678,11 +763,7 @@ Future<ReaderPagination?> paginateReader({
             final emphasis = annotations?.emphasisAt(offsets[c]) ?? 0;
             final metric = glyphMetrics.putIfAbsent((cluster, emphasis), () {
               final display = _verticalCluster(cluster);
-              final rotation = RotationRules.getRotationAngle(
-                display,
-                CharacterClassifier.classify(display),
-                latinOrientation == ReaderVerticalLatinOrientation.rotated,
-              );
+              final rotation = _verticalRotation(display, latinOrientation);
               if (rotation == 0) {
                 return (
                   advance:
@@ -844,9 +925,15 @@ Future<ReaderPagination?> paginateReader({
 }
 
 bool _canBreakVertical(String before, String after) {
-  const closing = '，。！？、；：）》」』】〕］｝’”';
-  const opening = '（《「『【〔［｛‘“';
-  return !closing.contains(after) &&
-      !opening.contains(before) &&
-      KinsokuProcessor.canBreakAt('$before$after', before.length);
+  const closing = '，。！？、；：）》」』】〕］｝〗〙〛｠»›’”';
+  const opening = '（《「『【〔［｛〖〘〚｟«‹‘“';
+  if (closing.contains(after) || opening.contains(before)) return false;
+  if (_verticalDashPairChars.contains(before) &&
+      _verticalDashPairChars.contains(after)) {
+    return false;
+  }
+  if (before == after && _verticalSymmetricPairChars.contains(before)) {
+    return false;
+  }
+  return KinsokuProcessor.canBreakAt('$before$after', before.length);
 }
