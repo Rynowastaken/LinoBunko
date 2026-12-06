@@ -30,6 +30,190 @@ class LinovelibReadInfo {
   final int page;
 }
 
+class LinovelibChapterOrderRules {
+  const LinovelibChapterOrderRules({
+    required this.fixedHead,
+    required this.seedMul,
+    required this.seedAdd,
+    required this.lcgA,
+    required this.lcgC,
+    required this.lcgM,
+  });
+
+  static const defaultRules = LinovelibChapterOrderRules(
+    fixedHead: 20,
+    seedMul: 188,
+    seedAdd: 263,
+    lcgA: 9302,
+    lcgC: 49397,
+    lcgM: 233280,
+  );
+
+  final int fixedHead;
+  final int seedMul;
+  final int seedAdd;
+  final int lcgA;
+  final int lcgC;
+  final int lcgM;
+
+  static String? chapterlogScriptHref(Document document) {
+    for (final script in document.querySelectorAll('script[src]')) {
+      final src = script.attributes['src']?.trim() ?? '';
+      if (src.isEmpty) continue;
+      final path = Uri.tryParse(src)?.path.toLowerCase() ?? src.toLowerCase();
+      if (path.endsWith('/chapterlog.js') || path == 'chapterlog.js') {
+        return src;
+      }
+    }
+    return null;
+  }
+
+  static LinovelibChapterOrderRules? tryParseScript(String script) {
+    const marker = '/* JIEQI_READER_RULES_BEGIN */';
+    final start = script.indexOf(marker);
+    if (start < 0) return null;
+    final body = script.substring(start + marker.length);
+
+    final headMatch = RegExp(
+      r'if\s*\(\s*![\w$]+\s*\)\s*return\s*;\s*var\s+[\w$]+\s*=\s*([^;]+?)\s*;\s*function\b',
+    ).firstMatch(body);
+    final lcgMatch = RegExp(
+      r'[\w$]+\s*=\s*\(\s*[\w$]+\s*\*\s*\(([^;{}]+?)\)\s*\+\s*\(([^;{}]+?)\)\s*\)\s*%\s*\(([^;{}]+?)\)\s*;',
+    ).firstMatch(body);
+    final seedMatch = RegExp(
+      r'=\s*Number\s*\(\s*[\w$]+\s*\)\s*\*\s*\(([^;{}]+?)\)\s*\+\s*\(([^;{}]+?)\)\s*,',
+    ).firstMatch(body);
+    if (headMatch == null || lcgMatch == null || seedMatch == null) {
+      return null;
+    }
+
+    final fixedHead = _evalIntExpr(headMatch.group(1)!);
+    final lcgA = _evalIntExpr(lcgMatch.group(1)!);
+    final lcgC = _evalIntExpr(lcgMatch.group(2)!);
+    final lcgM = _evalIntExpr(lcgMatch.group(3)!);
+    final seedMul = _evalIntExpr(seedMatch.group(1)!);
+    final seedAdd = _evalIntExpr(seedMatch.group(2)!);
+    if (fixedHead == null ||
+        lcgA == null ||
+        lcgC == null ||
+        lcgM == null ||
+        seedMul == null ||
+        seedAdd == null ||
+        fixedHead < 0 ||
+        lcgA <= 0 ||
+        lcgM <= 0) {
+      return null;
+    }
+    return LinovelibChapterOrderRules(
+      fixedHead: fixedHead,
+      seedMul: seedMul,
+      seedAdd: seedAdd,
+      lcgA: lcgA,
+      lcgC: lcgC,
+      lcgM: lcgM,
+    );
+  }
+
+  /// Returns `perm` where the source paragraph at position `k` belongs at
+  /// display index `perm[k]`.
+  List<int> restorePermutation(int count, int chapterId) {
+    if (count <= fixedHead) {
+      return [for (var i = 0; i < count; i++) i];
+    }
+    final head = [for (var i = 0; i < fixedHead; i++) i];
+    final tail = [for (var i = fixedHead; i < count; i++) i];
+    var seed = chapterId * seedMul + seedAdd;
+    for (var i = tail.length - 1; i > 0; i--) {
+      seed = (seed * lcgA + lcgC) % lcgM;
+      final swapIndex = (seed / lcgM * (i + 1)).floor();
+      final tmp = tail[i];
+      tail[i] = tail[swapIndex];
+      tail[swapIndex] = tmp;
+    }
+    return [...head, ...tail];
+  }
+}
+
+int? _evalIntExpr(String source) {
+  var pos = 0;
+  void skipSpace() {
+    while (pos < source.length && source.codeUnitAt(pos) <= 0x20) {
+      pos++;
+    }
+  }
+
+  late final int? Function() parseExpr;
+
+  int? parseFactor() {
+    skipSpace();
+    if (pos >= source.length) return null;
+    final ch = source[pos];
+    if (ch == '+' || ch == '-') {
+      pos++;
+      final value = parseFactor();
+      if (value == null) return null;
+      return ch == '-' ? -value : value;
+    }
+    if (ch == '(') {
+      pos++;
+      final value = parseExpr();
+      skipSpace();
+      if (value == null || pos >= source.length || source[pos] != ')') {
+        return null;
+      }
+      pos++;
+      return value;
+    }
+    final hex = RegExp(r'0[xX][0-9a-fA-F]+').matchAsPrefix(source, pos);
+    if (hex != null) {
+      pos = hex.end;
+      return int.tryParse(hex.group(0)!.substring(2), radix: 16);
+    }
+    final dec = RegExp(r'[0-9]+').matchAsPrefix(source, pos);
+    if (dec != null) {
+      pos = dec.end;
+      return int.tryParse(dec.group(0)!);
+    }
+    return null;
+  }
+
+  int? parseTerm() {
+    final first = parseFactor();
+    if (first == null) return null;
+    var acc = first;
+    while (true) {
+      skipSpace();
+      if (pos >= source.length || source[pos] != '*') break;
+      pos++;
+      final right = parseFactor();
+      if (right == null) return null;
+      acc *= right;
+    }
+    return acc;
+  }
+
+  parseExpr = () {
+    final first = parseTerm();
+    if (first == null) return null;
+    var acc = first;
+    while (true) {
+      skipSpace();
+      if (pos >= source.length) break;
+      final op = source[pos];
+      if (op != '+' && op != '-') break;
+      pos++;
+      final right = parseTerm();
+      if (right == null) return null;
+      acc = op == '+' ? acc + right : acc - right;
+    }
+    return acc;
+  };
+
+  final value = parseExpr();
+  skipSpace();
+  return pos == source.length ? value : null;
+}
+
 final _tagSeparator = RegExp(r'[\s\u3000·,，、;；|/]+');
 String _text(Element? element) =>
     element == null ? '' : normalizeText(element.text);
@@ -312,15 +496,52 @@ List<NovelChapter> parseCatalogue(Document document, int bookWebsiteId) {
   return List.unmodifiable(chapters);
 }
 
+Map<Element, Element> _chapterParagraphReplacements(
+  Element root,
+  Document document,
+  LinovelibChapterOrderRules? explicitRules,
+) {
+  if (explicitRules == null &&
+      LinovelibChapterOrderRules.chapterlogScriptHref(document) == null) {
+    return const {};
+  }
+  final chapterId = parseChapterReadInfo(document)?.chapterId;
+  if (chapterId == null || chapterId <= 0) return const {};
+  final rules = explicitRules ?? LinovelibChapterOrderRules.defaultRules;
+  final paragraphs = <Element>[
+    for (final child in root.nodes)
+      if (child is Element &&
+          child.localName?.toLowerCase() == 'p' &&
+          child.innerHtml.replaceAll(RegExp(r'\s+'), '').isNotEmpty)
+        child,
+  ];
+  if (paragraphs.length <= rules.fixedHead) return const {};
+  final permutation = rules.restorePermutation(paragraphs.length, chapterId);
+  final restored = List<Element?>.filled(paragraphs.length, null);
+  for (var i = 0; i < paragraphs.length; i++) {
+    restored[permutation[i]] = paragraphs[i];
+  }
+  final replacements = Map<Element, Element>.identity();
+  for (var i = 0; i < paragraphs.length; i++) {
+    final target = restored[i];
+    if (target != null) replacements[paragraphs[i]] = target;
+  }
+  return replacements;
+}
+
 /// Converts the chapter HTML into the paragraph format used by [ReaderContent].
 /// Images become standalone `<!--image-->url<!--image-->` paragraphs in source
 /// order, while illustrations inside `#hidden-images` carry a `spoiler` suffix
 /// so reader display preferences can hide or reveal them dynamically.
-String parseChapterContent(Document document) {
+String parseChapterContent(
+  Document document, {
+  LinovelibChapterOrderRules? orderRules,
+}) {
   final root =
       document.querySelector('#acontent') ??
       document.querySelector('.acontent');
   if (root == null) throw const FormatException('章节正文为空');
+  final replacements = _chapterParagraphReplacements(root, document, orderRules);
   final blocks = <String>[];
   final buffer = StringBuffer();
   final seenImages = <String>{};
@@ -397,7 +618,7 @@ String parseChapterContent(Document document) {
   }
 
   for (final child in root.nodes) {
-    visit(child);
+    visit(child is Element ? (replacements[child] ?? child) : child);
   }
   flush();
   if (blocks.isEmpty) {

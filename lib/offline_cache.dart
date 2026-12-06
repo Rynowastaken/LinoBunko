@@ -76,6 +76,7 @@ class OfflineCacheStore extends ChangeNotifier {
   final Map<String, Set<int>> _illustrationOwners = {};
   final Map<int, int> _bookEpochs = {};
   final Map<int, FrameChangeNotifier> _bookChanges = {};
+  final Map<int, Set<int>> _orderedLinovelibChapters = {};
   int _allEpoch = 0;
   Future<void> _writes = Future.value();
   Future<void>? _loading;
@@ -308,6 +309,32 @@ class OfflineCacheStore extends ChangeNotifier {
     }
   }
 
+  Future<Set<int>> _readOrderedLinovelibChapters(int id) async {
+    final cached = _orderedLinovelibChapters[id];
+    if (cached != null) return cached;
+    final file = File('${_folder(id).path}/linovelib_ordered.json');
+    final parsed = <int>{};
+    try {
+      if (await file.exists() && await file.length() <= 4 * 1024 * 1024) {
+        final data = jsonDecode(await file.readAsString());
+        if (data is Map<String, dynamic> &&
+            data['version'] == 1 &&
+            data['chapters'] is List) {
+          for (final item in data['chapters'] as List) {
+            if (item is int && item > 0) parsed.add(item);
+          }
+        }
+      }
+    } catch (_) {}
+    return _orderedLinovelibChapters[id] = parsed;
+  }
+
+  Future<bool> hasLinovelibChapterOrder(int id, int cid) async {
+    if (id <= 0 || cid <= 0) return true;
+    await load();
+    return (await _readOrderedLinovelibChapters(id)).contains(cid);
+  }
+
   Future<void> _atomicWrite(File target, List<int> bytes) async {
     await target.parent.create(recursive: true);
     final temporary = File('${target.path}.part');
@@ -368,6 +395,7 @@ class OfflineCacheStore extends ChangeNotifier {
     int cid,
     String text, {
     required CacheEpoch epoch,
+    bool markLinovelibOrdered = false,
   }) async {
     if (text.trim().isEmpty) throw const FormatException('章节正文为空');
     final encoded = text.length > 20 * 1024
@@ -385,6 +413,18 @@ class OfflineCacheStore extends ChangeNotifier {
         return false;
       }
       await _atomicWrite(_body(id, cid), encoded);
+      if (markLinovelibOrdered) {
+        final ordered = await _readOrderedLinovelibChapters(id);
+        if (ordered.add(cid)) {
+          await _atomicWrite(
+            File('${_folder(id).path}/linovelib_ordered.json'),
+            _encodeMetadata({
+              'version': 1,
+              'chapters': ordered.toList()..sort(),
+            }),
+          );
+        }
+      }
       _books[id] = previous._withChapter(cid, encoded.length);
       _changed(id);
       return true;
@@ -429,6 +469,7 @@ class OfflineCacheStore extends ChangeNotifier {
       final folder = _folder(id);
       if (await folder.exists()) await folder.delete(recursive: true);
       _books.remove(id);
+      _orderedLinovelibChapters.remove(id);
       _illustrationOwners.removeWhere((_, owners) {
         owners.remove(id);
         return owners.isEmpty;
@@ -443,6 +484,7 @@ class OfflineCacheStore extends ChangeNotifier {
       if (await directory.exists()) await directory.delete(recursive: true);
       await directory.create(recursive: true);
       _books.clear();
+      _orderedLinovelibChapters.clear();
       _illustrationOwners.clear();
       _changed();
     });

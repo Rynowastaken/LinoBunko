@@ -150,6 +150,21 @@ class LinovelibClient {
     return (uri: result.uri, document: document);
   }
 
+  Future<String> scriptText(Uri uri) async {
+    if (!const {'http', 'https'}.contains(uri.scheme) ||
+        !_isSessionHost(uri) ||
+        uri.userInfo.isNotEmpty) {
+      throw const FormatException('脚本地址不在允许范围内');
+    }
+    final result = await _request(
+      uri,
+      accept: 'application/javascript, text/javascript, */*;q=0.8',
+      limit: _maxPageBytes,
+      pace: false,
+    );
+    return utf8.decode(result.bytes, allowMalformed: true);
+  }
+
   Future<({Uri uri, Document document, Map<String, String> cookies})>
   fetchIsolatedDocument(
     String pathOrUrl, {

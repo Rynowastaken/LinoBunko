@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart';
 import 'app_language.dart';
 import 'catalog.dart';
 import 'book_search.dart';
+import 'linovelib_ids.dart';
 import 'linovelib_repository.dart';
 import 'offline_cache.dart';
 import 'local_books.dart';
@@ -100,6 +101,7 @@ class OfflineNovelRepository extends FrameChangeNotifier
   final Set<int> _offlineDirectories = {};
   final Map<(int, int, CacheEpoch), _ChapterRequest> _requests = {};
   final Set<(int, int, CacheEpoch)> _illustrationRepairs = {};
+  final Set<(int, int, CacheEpoch)> _orderRepairs = {};
   final Map<int, ChapterDownload> _jobs = {};
   final Queue<ChapterDownload> _queue = Queue();
   final Map<int, FrameChangeNotifier> _bookChanges = {};
@@ -300,7 +302,13 @@ class OfflineNovelRepository extends FrameChangeNotifier
   Future<void> _saveBody(int id, int cid, String text, CacheEpoch epoch) async {
     if (_disposed || !cache.isCurrent(id, epoch)) return;
     try {
-      await cache.saveChapter(id, cid, text, epoch: epoch);
+      await cache.saveChapter(
+        id,
+        cid,
+        text,
+        epoch: epoch,
+        markLinovelibOrdered: LinovelibIds.websiteBook(id) != null,
+      );
       cacheError = null;
     } catch (error) {
       cacheError = error;
@@ -495,7 +503,21 @@ class OfflineNovelRepository extends FrameChangeNotifier
     final request = _retainRequest(novelId, chapter.id, epoch);
     try {
       final saved = await cache.readChapter(novelId, chapter.id);
-      if (saved != null) return saved;
+      if (saved != null) {
+        if (!offline &&
+            LinovelibIds.websiteBook(novelId) != null &&
+            !(await cache.hasLinovelibChapterOrder(novelId, chapter.id)) &&
+            _orderRepairs.add(request.key)) {
+          try {
+            final refreshed = await _fetch(novelId, chapter, request);
+            await _saveBody(novelId, chapter.id, refreshed, epoch);
+            return refreshed;
+          } catch (_) {
+            return saved;
+          }
+        }
+        return saved;
+      }
       if (saved != null && offline) {
         throw const FormatException('本章旧缓存被插图标记截断，请联网刷新本章；原缓存仍保留');
       }
@@ -590,10 +612,19 @@ class OfflineNovelRepository extends FrameChangeNotifier
         try {
           final saved = await cache.readChapter(meta.id, chapter.id);
           if (!_current(job)) return;
+          final needsOrderRepair =
+              saved != null &&
+              LinovelibIds.websiteBook(meta.id) != null &&
+              !(await cache.hasLinovelibChapterOrder(meta.id, chapter.id));
+          if (!_current(job)) return;
           var text = saved;
-          if (text == null || readerHasMissingIllustrations(text)) {
+          if (text == null ||
+              readerHasMissingIllustrations(text) ||
+              needsOrderRepair) {
             text = await _fetch(meta.id, chapter, request);
-            if (saved != null && readerHasMissingIllustrations(text)) {
+            if (saved != null &&
+                !needsOrderRepair &&
+                readerHasMissingIllustrations(text)) {
               job.cachingIllustrations = true;
               throw const FormatException('本章插图地址暂未完整返回，原有正文已保留，请稍后继续缓存');
             }
@@ -604,6 +635,7 @@ class OfflineNovelRepository extends FrameChangeNotifier
               chapter.id,
               text,
               epoch: job.epoch,
+              markLinovelibOrdered: LinovelibIds.websiteBook(meta.id) != null,
             );
             if (!_current(job)) return;
             if (!stored) throw StateError('章节已不在本地目录中');

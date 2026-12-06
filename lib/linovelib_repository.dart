@@ -4,6 +4,7 @@ import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:flutter/services.dart' show rootBundle;
+import 'package:html/dom.dart' show Document;
 
 import 'app_language.dart';
 import 'book_search.dart';
@@ -43,6 +44,7 @@ class LinovelibRepository extends NovelRepository
   LinovelibClient get client => _client;
   final _details = <int, _Cached<Novel>>{};
   final _missingDetails = <int, DateTime>{};
+  final _chapterOrderRules = <String, Future<LinovelibChapterOrderRules?>>{};
   final _catalogues = <int, _Cached<List<NovelChapter>>>{};
   final _contents = <(int, int), _Cached<String>>{};
   final _known = <int, Novel>{};
@@ -531,6 +533,25 @@ class LinovelibRepository extends NovelRepository
     return novel;
   }
 
+  Future<LinovelibChapterOrderRules?> _resolveChapterOrderRules(
+    Uri pageUri,
+    Document document,
+  ) {
+    final href = LinovelibChapterOrderRules.chapterlogScriptHref(document);
+    if (href == null) return Future.value(null);
+    final scriptUri = pageUri.resolve(href);
+    final key = scriptUri.toString();
+    return _chapterOrderRules.putIfAbsent(key, () async {
+      try {
+        final script = await _client.scriptText(scriptUri);
+        return LinovelibChapterOrderRules.tryParseScript(script) ??
+            LinovelibChapterOrderRules.defaultRules;
+      } catch (_) {
+        return LinovelibChapterOrderRules.defaultRules;
+      }
+    });
+  }
+
   Future<String> _loadChapter(int bookId, int chapterId) async {
     final blocks = <String>[];
     final visited = <String>{};
@@ -538,7 +559,8 @@ class LinovelibRepository extends NovelRepository
     for (var page = 0; page < 40; page++) {
       if (!visited.add(uri.toString())) break;
       final document = await _client.documentUri(uri);
-      blocks.add(parseChapterContent(document));
+      final rules = await _resolveChapterOrderRules(uri, document);
+      blocks.add(parseChapterContent(document, orderRules: rules));
       final info = parseChapterReadInfo(document);
       final next = info?.nextPath;
       if (next == null) break;

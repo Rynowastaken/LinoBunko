@@ -1,5 +1,11 @@
 # 版本说明
 
+## 0.5.9 · 0.5.9-linovelib.1 · 2026-12-06
+
+- **修复 Linovelib 正文段落乱序问题**：
+  - 适配官网 `chapterlog.js`（`JIEQI_READER_RULES`）章节段落排列规则，在解析 `#acontent` 时按 `ReadParams.chapterid` 还原第 20 段之后的原始阅读顺序，并保留插图与 `#hidden-images` 防剧透插图位置不变。
+  - 支持动态解析与缓存 `chapterlog.js` 规则参数；离线缓存新增 `linovelib_ordered.json` 标记，联网重读或批量下载时自动修复旧版错序缓存，断网时仍保留离线可读副本。
+
 ## 0.5.8 · 0.5.8-linovelib.1 · 2026-12-04
 
 - **阅读正文简繁独立切换与双向转换**：
